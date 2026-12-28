@@ -123,3 +123,33 @@ jobs:
             echo "At least one required build or test step failed."
             exit 1
           fi
+
+  release:
+    name: Publish GitHub Release
+    needs: build-test-and-package
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built macOS app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: SD-Video-Rescue-macOS-arm64
+          path: release-assets
+
+      - name: Create or update v0.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.0
+        run: |
+          set -euo pipefail
+          test -f "release-assets/SD Video Rescue.zip"
+          NOTES="Apple Silicon(M1 이상) macOS용 자동 빌드 앱입니다. zip을 두 번 풀어 SD Video Rescue.app을 응용 프로그램 폴더로 옮긴 뒤, 처음 실행 시 오른쪽 클릭 → 열기를 누르세요. ad-hoc 서명이라 Gatekeeper 경고가 나올 수 있습니다."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "release-assets/SD Video Rescue.zip" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "release-assets/SD Video Rescue.zip" --repo "$GITHUB_REPOSITORY" \
+              --title "SD Video Rescue $TAG" \
+              --notes "$NOTES"
+          fi

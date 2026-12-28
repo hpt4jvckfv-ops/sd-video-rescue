@@ -63,12 +63,12 @@ open "dist/SD Video Rescue.app"
 4. 단위 테스트와 가상 디스크·실제 ddrescue 통합 테스트 실행
 5. 테스트가 실패해도 앱과 로그를 아티팩트로 업로드한 뒤, 마지막 단계에서 전체 성공/실패 판정
 
-트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
+트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. `main` 브랜치에서 모든 빌드·테스트가 통과하면 `v0.1.0` GitHub Release에 `SD Video Rescue.zip`을 자동 첨부하거나 갱신합니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
 
 - `SD-Video-Rescue-macOS-arm64` → `SD Video Rescue.zip` (실행용 `.app`)
 - `test-and-smoke-results` → 테스트 로그, `virtual_disk_results.csv`, 스모크 로그
 
-Mac에서 아티팩트를 내려받은 경우:
+배포용 파일은 [Releases](https://github.com/hpt4jvckfv-ops/sd-video-rescue/releases) 페이지에서 바로 내려받는 것이 가장 간단합니다. 아티팩트를 직접 내려받은 경우:
 
 ```sh
 ditto -x -k "SD Video Rescue.zip" .
