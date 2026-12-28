@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="sdvr-token" content="__SDVR_TOKEN__">
+  <title>SD Video Rescue</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">◆</div>
+      <div>
+        <h1>SD Video Rescue</h1>
+        <p>macOS 로컬 · 읽기 전용 카드 복구</p>
+      </div>
+    </div>
+    <div class="top-status" id="toolStatus"></div>
+  </header>
+
+  <main>
+    <section id="homeView">
+      <div id="toolWarning" class="banner warning" hidden></div>
+      <div id="resumePanel" class="panel resume-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">이어하기</span>
+            <h2>중단된 복구가 있습니다</h2>
+          </div>
+        </div>
+        <div id="resumeList" class="resume-list"></div>
+      </div>
+
+      <div class="hero-grid">
+        <article class="panel device-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">1 · 카드</span>
+              <h2>SD 카드 자동 감지</h2>
+            </div>
+            <button id="refreshDevices" class="ghost small" type="button">다시 감지</button>
+          </div>
+          <div id="deviceArea" class="device-area">
+            <div class="empty-soft">카드를 찾는 중…</div>
+          </div>
+        </article>
+
+        <article class="panel dest-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">2 · 저장 위치</span>
+              <h2>이미지 저장 폴더</h2>
+            </div>
+            <button id="pickImageRoot" class="ghost small" type="button">다른 디스크 선택</button>
+          </div>
+          <div class="path-box" id="imageRootLabel">—</div>
+          <div id="destCheck" class="check-line muted">저장 공간을 확인하는 중…</div>
+          <div class="safe-note">
+            <span class="dot"></span>
+            원본 카드는 읽기만 합니다. 이미지와 분석은 선택한 폴더에서만 진행합니다.
+          </div>
+        </article>
+      </div>
+
+      <div class="start-wrap">
+        <button id="startBtn" class="primary huge" type="button" disabled>복구 시작</button>
+        <p class="muted center">누르면 암호를 한 번 묻고, 카드 이미지 생성 → 분석 → 결과 목록 순서로 진행합니다.</p>
+      </div>
+
+      <section class="recent-section">
+        <div class="section-title">
+          <h2>최근 세션</h2>
+        </div>
+        <div id="recentSessions" class="recent-list"></div>
+      </section>
+    </section>
+
+    <section id="progressView" hidden>
+      <div class="panel progress-panel">
+        <div class="progress-head">
+          <div>
+            <span class="eyebrow" id="progressEyebrow">진행 중</span>
+            <h2 id="progressTitle">카드를 복구하는 중</h2>
+          </div>
+          <span id="progressPercent" class="percent">0%</span>
+        </div>
+        <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+        <div class="progress-meta">
+          <span id="progressStage">준비</span>
+          <span id="progressMessage">잠시만 기다려 주세요.</span>
+        </div>
+        <div class="progress-actions">
+          <button id="cancelJobBtn" class="ghost" type="button">중단</button>
+          <button id="resumeJobBtn" class="primary" type="button" hidden>이어하기</button>
+          <button id="backHomeBtn" class="ghost" type="button" hidden>첫 화면</button>
+        </div>
+      </div>
+      <div id="liveSection" class="live-section" hidden>
+        <div class="section-title">
+          <h2>찾는 대로 표시</h2>
+          <span class="muted" id="liveCount"></span>
+        </div>
+        <div id="liveGrid" class="gallery"></div>
+      </div>
+    </section>
+
+    <section id="resultsView" hidden>
+      <div class="results-head panel">
+        <div class="results-title-row">
+          <div>
+            <span class="eyebrow">분석 결과</span>
+            <h2 id="resultsTitle">복구 가능한 항목</h2>
+            <div id="resultsSub" class="muted"></div>
+          </div>
+          <div class="results-actions">
+            <a id="reportHtmlLink" class="ghost button-link" target="_blank" rel="noopener">HTML 리포트</a>
+            <a id="reportCsvLink" class="ghost button-link">CSV</a>
+            <button id="newSessionBtn" class="primary small" type="button">새 복구</button>
+          </div>
+        </div>
+        <div id="statsRow" class="stats-row"></div>
+        <div class="filter-row">
+          <input id="searchInput" type="search" placeholder="파일명·장면 검색 (예: 바다, 도로, 사람)" autocomplete="off">
+          <select id="kindFilter" aria-label="종류">
+            <option value="">모든 종류</option>
+            <option value="video">영상</option>
+            <option value="image">사진</option>
+            <option value="audio">음성</option>
+            <option value="document">문서</option>
+          </select>
+          <select id="statusFilter" aria-label="상태">
+            <option value="">모든 상태</option>
+            <option value="healthy">정상</option>
+            <option value="partial">일부 손상</option>
+            <option value="failed">손상</option>
+          </select>
+          <select id="originFilter" aria-label="출처">
+            <option value="">모든 출처</option>
+            <option value="existing">기존 파일</option>
+            <option value="directory">삭제 기록</option>
+            <option value="carved">카빙</option>
+            <option value="reassembled">재조립</option>
+          </select>
+          <input id="dateFrom" type="date" aria-label="시작 날짜">
+          <input id="dateTo" type="date" aria-label="끝 날짜">
+          <label class="check-inline"><input id="includeDuplicates" type="checkbox"> 중복 포함</label>
+        </div>
+        <div class="selection-row">
+          <label class="check-inline"><input id="selectAll" type="checkbox"> 현재 목록 전체 선택</label>
+          <span id="resultCount" class="muted"></span>
+        </div>
+      </div>
+
+      <div id="gallery" class="gallery"></div>
+      <div id="galleryEmpty" class="empty-state" hidden>
+        <div class="empty-icon">⌕</div>
+        <h3>표시할 항목이 없습니다</h3>
+        <p>필터를 바꾸거나 중복 포함을 선택해 보세요.</p>
+      </div>
+
+      <div id="actionBar" class="action-bar">
+        <div>
+          <strong id="selectedSummary">0개 선택</strong>
+          <div class="muted" id="selectedSize">복구할 항목을 체크하세요.</div>
+        </div>
+        <div class="action-right">
+          <button id="pickRecoveryRoot" class="ghost" type="button">저장 폴더 선택</button>
+          <span id="recoveryRootLabel" class="path-small">—</span>
+          <button id="recoverBtn" class="primary" type="button" disabled>선택 복구</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="passwordDialog" class="modal">
+  <form method="dialog" id="passwordForm">
+    <div class="modal-head">
+      <div class="lock-icon">●</div>
+      <div>
+        <h2>관리자 암호</h2>
+        <p id="passwordHelp">카드 원본을 읽기 위해 macOS 암호를 한 번 입력합니다. 암호는 저장하지 않습니다.</p>
+      </div>
+    </div>
+    <input id="passwordInput" type="password" autocomplete="current-password" placeholder="macOS 관리자 암호" required>
+    <div id="passwordError" class="dialog-error" hidden></div>
+    <div class="modal-actions">
+      <button id="passwordCancel" class="ghost" type="button">취소</button>
+      <button id="passwordSubmit" class="primary" type="submit">확인하고 시작</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="previewDialog" class="modal preview-modal">
+  <div class="preview-head">
+    <div>
+      <h2 id="previewTitle">미리보기</h2>
+      <div id="previewMeta" class="muted"></div>
+    </div>
+    <button id="previewClose" class="ghost small" type="button">닫기</button>
+  </div>
+  <div id="previewBody" class="preview-body"></div>
+  <div id="previewTags" class="tag-row"></div>
+</dialog>
+
+<dialog id="recoverDoneDialog" class="modal">
+  <div class="modal-head">
+    <div class="ok-icon">✓</div>
+    <div>
+      <h2>복구 저장 완료</h2>
+      <p id="recoverDoneText"></p>
+    </div>
+  </div>
+  <div class="modal-actions">
+    <button id="recoverDoneClose" class="ghost" type="button">닫기</button>
+    <button id="openRecoveredFolder" class="primary" type="button">Finder에서 열기</button>
+  </div>
+</dialog>
+
+<div id="busyOverlay" class="busy-overlay" hidden>
+  <div class="spinner"></div>
+  <p id="busyText">처리 중…</p>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

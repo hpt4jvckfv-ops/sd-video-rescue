@@ -1,0 +1,351 @@
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from sdvr.pipeline import AnalysisPipeline
+from sdvr.runtime import runtime_tool
+from sdvr.session import SessionManager
+from tests.integration.virtual_card import VirtualCard
+
+
+def _tool(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for directory in ("/opt/homebrew/bin", "/usr/local/bin", "/sbin", "/usr/sbin", "/usr/bin", "/bin"):
+        candidate = Path(directory) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+FFMPEG = _tool("ffmpeg")
+FFPROBE = _tool("ffprobe")
+HAS_MAC_TOOLS = (
+    sys.platform == "darwin"
+    and FFMPEG is not None
+    and FFPROBE is not None
+    and _tool("hdiutil") is not None
+    and _tool("newfs_msdos") is not None
+    and _tool("newfs_exfat") is not None
+)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run_ffmpeg(args: list[str]) -> None:
+    proc = subprocess.run([FFMPEG or "ffmpeg", "-y", "-v", "error", *args], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {proc.stderr[-1000:]}")
+
+
+@unittest.skipUnless(
+    HAS_MAC_TOOLS,
+    "virtual FAT32/exFAT integration tests require macOS, ffmpeg/ffprobe, hdiutil, newfs_msdos, newfs_exfat",
+)
+class VirtualCardRecoveryTests(unittest.TestCase):
+    fixtures: dict[str, Path] = {}
+    source_data: dict[str, bytes] = {}
+    source_sha: dict[str, str] = {}
+    results: list[dict] = []
+    tmp_root: Path
+    result_root: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        os.environ["SDVR_FFMPEG"] = FFMPEG or ""
+        os.environ["SDVR_FFPROBE"] = FFPROBE or ""
+        cls.tmp_root = Path(tempfile.mkdtemp(prefix="sdvr-virtual-"))
+        cls.result_root = cls.tmp_root / "results"
+        cls.fixtures = {}
+        cls.source_data = {}
+        cls.source_sha = {}
+        cls.results = []
+        fixtures = cls.tmp_root / "fixtures"
+        fixtures.mkdir()
+
+        def make(name: str, ffargs: list[str]) -> None:
+            path = fixtures / name
+            run_ffmpeg([*ffargs, str(path)])
+            cls.fixtures[name] = path
+            cls.source_data[name] = path.read_bytes()
+            cls.source_sha[name] = sha256_bytes(cls.source_data[name])
+
+        make(
+            "H264_CLIP.MP4",
+            [
+                "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=24",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-g", "24", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart",
+            ],
+        )
+        make(
+            "LRV_PROXY.MP4",
+            [
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
+                "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-an", "-movflags", "+faststart",
+            ],
+        )
+        make(
+            "HEVC_CLIP.MP4",
+            [
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
+                "-t", "2", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error",
+                "-tag:v", "hvc1", "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
+            ],
+        )
+        make(
+            "FRAG_A.MP4",
+            [
+                "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=24",
+                "-t", "4", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-g", "24", "-an", "-movflags", "+faststart",
+            ],
+        )
+        make(
+            "FRAG_B.MP4",
+            [
+                "-f", "lavfi", "-i", "testsrc2=size=400x240:rate=25",
+                "-t", "3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-g", "25", "-an", "-movflags", "+faststart",
+            ],
+        )
+        make("PHOTO.JPG", ["-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", "-q:v", "2"])
+        make("VOICE.WAV", ["-f", "lavfi", "-i", "sine=frequency=880:duration=2", "-c:a", "pcm_s16le"])
+        pdf = fixtures / "DOC.PDF"
+        pdf.write_bytes(b"%PDF-1.4\n1 0 obj<<>>endobj\n" + b"%" * 700 + b"\n%%EOF\n")
+        cls.fixtures["DOC.PDF"] = pdf
+        cls.source_data["DOC.PDF"] = pdf.read_bytes()
+        cls.source_sha["DOC.PDF"] = sha256_bytes(cls.source_data["DOC.PDF"])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        output = ROOT / "test-output"
+        output.mkdir(exist_ok=True)
+        if cls.results:
+            csv_path = output / "virtual_disk_results.csv"
+            with csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=list(cls.results[0].keys()))
+                writer.writeheader()
+                writer.writerows(cls.results)
+            print("\n| 시나리오 | 파일시스템 | 조작 | 원본 | SHA 일치 | 복구율 |")
+            print("| --- | --- | --- | ---: | ---: | ---: |")
+            for row in cls.results:
+                print(
+                    f"| {row['scenario']} | {row['fstype']} | {row['operation']} | "
+                    f"{row['expected_files']} | {row['matched_files']} | {row['recovery_rate_percent']}% |"
+                )
+        shutil.rmtree(cls.tmp_root, ignore_errors=True)
+
+    @staticmethod
+    def _write(path: Path, data: bytes) -> None:
+        with path.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _run_pipeline(self, card: VirtualCard, scenario: str) -> tuple[dict, object]:
+        raw_image = card.snapshot_raw(self.tmp_root / f"{scenario}.img")
+        manager = SessionManager(self.result_root)
+        session_id = scenario
+        planned = manager.plan("disk-test", session_id)
+        meta = manager.create(
+            device_id="disk-test",
+            source={
+                "device_id": "disk-test",
+                "media_name": f"Virtual {card.fstype}",
+                "capacity_bytes": raw_image.stat().st_size,
+                "bus_protocol": "test",
+                "internal": False,
+                "disk_uuid": None,
+            },
+            session_id=session_id,
+        )
+        image_path = Path(meta["image_path"])
+        image_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(raw_image, image_path)
+        digest = hashlib.sha256(image_path.read_bytes()).hexdigest()
+        image_meta = {
+            "schema_version": 1,
+            "status": "complete",
+            "sha256": digest,
+            "source": meta["source"],
+            "map": {
+                "total_bytes": raw_image.stat().st_size,
+                "finished_bytes": raw_image.stat().st_size,
+                "bad_bytes": 0,
+                "unfinished_bytes": 0,
+                "coverage_complete": True,
+                "all_bytes_recovered": True,
+            },
+        }
+        Path(meta["image_meta_path"]).write_text(json.dumps(image_meta), encoding="utf-8")
+        pipeline = AnalysisPipeline(meta["session_dir"])
+        final_meta = pipeline.run()
+        return final_meta, manager.catalog(final_meta["session_dir"])
+
+    def _verify_scenario(
+        self,
+        *,
+        scenario: str,
+        card: VirtualCard,
+        operation: str,
+        expected_names: list[str],
+        require_directory_origin: dict[str, str] | None = None,
+        require_reassembled: list[str] | None = None,
+    ) -> None:
+        try:
+            final_meta, catalog = self._run_pipeline(card, scenario)
+            items = catalog.list_items(include_duplicates=True, limit=100000)
+            canonical = [item for item in items if not item.duplicate_of]
+            matched = 0
+            matched_bytes = 0
+            total_bytes = 0
+            details = []
+            for name in expected_names:
+                sha = self.source_sha[name]
+                size = len(self.source_data[name])
+                total_bytes += size
+                candidates = [item for item in canonical if item.sha256 == sha and item.size == size]
+                if candidates:
+                    matched += 1
+                    matched_bytes += size
+                    if require_directory_origin and name in require_directory_origin:
+                        wanted = require_directory_origin[name]
+                        hit = next((item for item in candidates if item.origin == wanted and item.name == name), None)
+                        self.assertIsNotNone(
+                            hit,
+                            f"{scenario}: {name} not recovered with origin={wanted}, name preserved; "
+                            f"got {[(i.name, i.origin, i.status) for i in candidates]}",
+                        )
+                    if require_reassembled and name in require_reassembled:
+                        hit = next((item for item in candidates if item.origin == "reassembled"), None)
+                        self.assertIsNotNone(
+                            hit,
+                            f"{scenario}: {name} was not reassembled; got "
+                            f"{[(i.name, i.origin, i.evidence.get('recovery_chain')) for i in candidates]}",
+                        )
+                    details.append(name)
+                else:
+                    best = sorted(canonical, key=lambda item: (abs(item.size - size), item.name))[:3]
+                    details.append(f"{name}:MISSING(near={[(i.name, i.origin, i.status, i.status_detail) for i in best]})")
+            rate = round(matched / len(expected_names) * 100.0, 1) if expected_names else 0.0
+            self.results.append(
+                {
+                    "scenario": scenario,
+                    "fstype": card.fstype,
+                    "operation": operation,
+                    "expected_files": len(expected_names),
+                    "matched_files": matched,
+                    "expected_bytes": total_bytes,
+                    "matched_bytes": matched_bytes,
+                    "byte_recovery_rate_percent": round(matched_bytes / total_bytes * 100.0, 2) if total_bytes else 0.0,
+                    "recovery_rate_percent": rate,
+                    "image_sha256": final_meta.get("image_sha256"),
+                }
+            )
+            self.assertEqual(
+                matched,
+                len(expected_names),
+                f"{scenario}: recovery mismatch: {details}",
+            )
+        finally:
+            card.cleanup()
+
+    def _scenario_delete(self, fstype: str) -> None:
+        card = VirtualCard(self.tmp_root / f"work-delete-{fstype}", fstype)
+        mount = card.mount()
+        names = ["H264_CLIP.MP4", "LRV_PROXY.MP4"]
+        for name in names:
+            self._write(mount / name, self.source_data[name])
+        card.detach()
+        mount = card.mount()
+        (mount / "H264_CLIP.MP4").unlink()
+        self._verify_scenario(
+            scenario=f"delete_{fstype}",
+            card=card,
+            operation="삭제",
+            expected_names=names,
+            require_directory_origin={"H264_CLIP.MP4": "directory"},
+        )
+
+    def test_fat32_deleted_video_preserves_name_and_hash(self) -> None:
+        self._scenario_delete("fat32")
+
+    def test_exfat_deleted_video_preserves_name_and_hash(self) -> None:
+        self._scenario_delete("exfat")
+
+    def _scenario_quick_format(self, fstype: str) -> None:
+        card = VirtualCard(self.tmp_root / f"work-quick-{fstype}", fstype)
+        mount = card.mount()
+        names = ["H264_CLIP.MP4", "HEVC_CLIP.MP4", "PHOTO.JPG", "VOICE.WAV", "DOC.PDF"]
+        for name in names:
+            self._write(mount / name, self.source_data[name])
+        card.detach()
+        card.quick_format()
+        self._verify_scenario(
+            scenario=f"quick_format_{fstype}",
+            card=card,
+            operation="빠른 포맷",
+            expected_names=names,
+        )
+
+    def test_fat32_quick_format_carves_h264_hevc_photo_audio_document(self) -> None:
+        self._scenario_quick_format("fat32")
+
+    def test_exfat_quick_format_carves_h264_hevc_photo_audio_document(self) -> None:
+        self._scenario_quick_format("exfat")
+
+    def _scenario_fragmented(self, fstype: str) -> None:
+        card = VirtualCard(self.tmp_root / f"work-frag-{fstype}", fstype)
+        mount = card.mount()
+        a_name = "FRAG_A.MP4"
+        b_name = "FRAG_B.MP4"
+        a_data = self.source_data[a_name]
+        split = max(8192, len(a_data) // 2)
+        with (mount / a_name).open("wb") as handle:
+            handle.write(a_data[:split])
+            handle.flush()
+            os.fsync(handle.fileno())
+        self._write(mount / b_name, self.source_data[b_name])
+        with (mount / a_name).open("ab") as handle:
+            handle.write(a_data[split:])
+            handle.flush()
+            os.fsync(handle.fileno())
+        card.detach()
+        mount = card.mount()
+        (mount / a_name).unlink()
+        self._verify_scenario(
+            scenario=f"fragmented_delete_{fstype}",
+            card=card,
+            operation="조각화 후 삭제",
+            expected_names=[a_name, b_name],
+            require_reassembled=[a_name],
+        )
+
+    def test_fat32_fragmented_deleted_video_is_reassembled(self) -> None:
+        self._scenario_fragmented("fat32")
+
+    def test_exfat_fragmented_deleted_video_is_reassembled(self) -> None:
+        self._scenario_fragmented("exfat")
+
+
+if __name__ == "__main__":
+    unittest.main()

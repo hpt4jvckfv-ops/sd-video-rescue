@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.build-venv/
+*.egg-info/
+build/
+dist/
+test-output/
+*.img
+*.img.map
+*.img.map.bak
+*.img.meta.json

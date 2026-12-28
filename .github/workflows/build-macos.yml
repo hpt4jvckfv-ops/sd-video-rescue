@@ -1,0 +1,125 @@
+name: macOS Apple Silicon Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  build-test-and-package:
+    name: Build .app, smoke test, unit and virtual-disk tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up arm64 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Runner information
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          python3 --version
+          python3 -c 'import platform; print("python arch:", platform.machine()); assert platform.machine() == "arm64"'
+          git --version
+          test "$(uname -m)" = "arm64"
+
+      - name: Install Homebrew build dependencies
+        run: brew install ffmpeg ddrescue dylibbundler
+
+      - name: Prepare output folders
+        run: mkdir -p test-output
+
+      - name: Build self-contained macOS app
+        id: build
+        run: bash scripts/build_app.sh
+
+      - name: Smoke test bundled app and runtime tools
+        id: smoke
+        continue-on-error: true
+        run: bash scripts/ci_smoke_app.sh
+
+      - name: Run unit tests
+        id: unit
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          PYTHONPATH=src python3 -m unittest -v \
+            tests.test_mac \
+            tests.test_imaging \
+            tests.test_filesystem \
+            tests.test_carving \
+            tests.test_mp4_reassembly \
+            2>&1 | tee test-output/unit-tests.log
+
+      - name: Run virtual disk and ddrescue integration tests
+        id: integration
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          SDVR_FFMPEG="$(command -v ffmpeg)" SDVR_FFPROBE="$(command -v ffprobe)" PYTHONPATH=src \
+            python3 -m unittest -v \
+            tests.integration.test_virtual_cards \
+            tests.integration.test_real_ddrescue \
+            2>&1 | tee test-output/integration-tests.log
+
+      - name: Write job summary
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          INTEGRATION_OUTCOME: ${{ steps.integration.outcome }}
+        run: python3 scripts/ci_summary.py
+
+      - name: Upload macOS app artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SD-Video-Rescue-macOS-arm64
+          path: "dist/SD Video Rescue.zip"
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload test logs and recovery-rate CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-smoke-results
+          path: |
+            test-output/
+            build/app-smoke.log
+            build/smoke-bootstrap.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce build and test results
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          INTEGRATION_OUTCOME: ${{ steps.integration.outcome }}
+        run: |
+          echo "build=$BUILD_OUTCOME smoke=$SMOKE_OUTCOME unit=$UNIT_OUTCOME integration=$INTEGRATION_OUTCOME"
+          if [ "$BUILD_OUTCOME" != "success" ] || [ "$SMOKE_OUTCOME" != "success" ] || [ "$UNIT_OUTCOME" != "success" ] || [ "$INTEGRATION_OUTCOME" != "success" ]; then
+            echo "At least one required build or test step failed."
+            exit 1
+          fi

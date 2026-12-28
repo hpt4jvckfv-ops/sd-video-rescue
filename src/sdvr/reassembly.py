@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import base64
+import bisect
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from .errors import SDVRError
+from .mp4 import (
+    Movie,
+    Reader,
+    _nal_valid,
+    parse_movie,
+    reconstruct_movie_with_reference,
+    sample_offsets_for_track,
+    validate_track,
+)
+from .recipes import RecipeReader
+
+
+class ReassemblyError(SDVRError):
+    pass
+
+
+@dataclass
+class ReassemblyResult:
+    recipe: dict
+    method: str
+    details: dict
+
+
+def _flatten_recipe(recipe: dict) -> list[dict]:
+    segments = []
+    logical = 0
+    for raw in recipe.get("segments", []):
+        kind = raw.get("kind")
+        if kind == "image":
+            length = int(raw["length"])
+            offset = int(raw["offset"])
+            inline = None
+        elif kind == "inline":
+            inline = base64.b64decode(raw.get("data_b64", ""))
+            length = len(inline)
+            offset = 0
+        else:
+            raise ReassemblyError(f"unsupported recipe segment kind: {kind!r}")
+        if length <= 0:
+            continue
+        segments.append(
+            {
+                "kind": kind,
+                "offset": offset,
+                "length": length,
+                "inline": inline,
+                "logical_start": logical,
+                "logical_end": logical + length,
+            }
+        )
+        logical += length
+    return segments
+
+
+def _segments_to_recipe(segments: list[dict]) -> dict:
+    payload = []
+    for segment in segments:
+        if segment["length"] <= 0:
+            continue
+        if segment["kind"] == "inline":
+            payload.append(
+                {
+                    "kind": "inline",
+                    "data_b64": base64.b64encode(segment["inline"]).decode("ascii"),
+                }
+            )
+        else:
+            payload.append(
+                {
+                    "kind": "image",
+                    "offset": int(segment["offset"]),
+                    "length": int(segment["length"]),
+                }
+            )
+    return {"version": 1, "segments": payload}
+
+
+def _clip_segments(segments: list[dict], start: int, end: int) -> list[dict]:
+    out = []
+    for segment in segments:
+        overlap_start = max(start, segment["logical_start"])
+        overlap_end = min(end, segment["logical_end"])
+        if overlap_end <= overlap_start:
+            continue
+        part_start = overlap_start - segment["logical_start"]
+        length = overlap_end - overlap_start
+        item = dict(segment)
+        item["length"] = length
+        item["logical_start"] = overlap_start
+        item["logical_end"] = overlap_end
+        if segment["kind"] == "inline":
+            item["inline"] = segment["inline"][part_start : part_start + length]
+        else:
+            item["offset"] = segment["offset"] + part_start
+        out.append(item)
+    return out
+
+
+class SegmentReader:
+    def __init__(self, handle, segments: list[dict]) -> None:
+        self.handle = handle
+        self.segments = segments
+        self.size = segments[-1]["logical_end"] if segments else 0
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        if offset < 0 or length < 0 or offset >= self.size:
+            return b""
+        end = min(self.size, offset + length)
+        out = bytearray()
+        for segment in self.segments:
+            if segment["logical_end"] <= offset:
+                continue
+            if segment["logical_start"] >= end:
+                break
+            start_in_seg = max(offset, segment["logical_start"]) - segment["logical_start"]
+            take = min(end, segment["logical_end"]) - max(offset, segment["logical_start"])
+            if segment["kind"] == "inline":
+                out.extend(segment["inline"][start_in_seg : start_in_seg + take])
+            else:
+                self.handle.seek(segment["offset"] + start_in_seg)
+                data = self.handle.read(take)
+                if len(data) != take:
+                    raise ReassemblyError("short read from image while reassembling")
+                out.extend(data)
+        return bytes(out)
+
+
+def _prefix_with_continuation(prefix: list[dict], break_at: int, physical: int, remaining: int) -> list[dict]:
+    trial = [dict(segment) for segment in prefix]
+    trial.append(
+        {
+            "kind": "image",
+            "offset": physical,
+            "length": remaining,
+            "inline": None,
+            "logical_start": break_at,
+            "logical_end": break_at + remaining,
+        }
+    )
+    return trial
+
+
+def _candidate_breaks(
+    low_limit: int,
+    sample_offset: int,
+    sample_size: int,
+    cluster_size: int,
+    file_size: int,
+) -> list[int]:
+    low = max(0, low_limit)
+    high = min(file_size - 1, sample_offset + max(0, sample_size - 1))
+    first = ((low + cluster_size - 1) // cluster_size) * cluster_size
+    last = (high // cluster_size) * cluster_size
+    values = []
+    value = last
+    while value >= first:
+        if value > 0:
+            values.append(value)
+        if value == 0:
+            break
+        value -= cluster_size
+    return values
+
+
+def _prefix_part_is_valid(
+    reader: Reader,
+    track,
+    sample_start: int,
+    sample_size: int,
+    break_at: int,
+) -> bool:
+    """True when complete NAL units before break_at are valid in the old mapping."""
+    prefix_length = min(sample_start + sample_size, break_at) - sample_start
+    if prefix_length <= 0:
+        return True
+    data = reader.read_at(sample_start, prefix_length)
+    if len(data) != prefix_length:
+        return False
+    family = track.family
+    if family is None:
+        return False
+    length_size = track.length_size if track.length_size in (1, 2, 4) else 4
+    minimum_header = 1 if family == "h264" else 2
+    position = 0
+    while position + length_size <= len(data):
+        nal_length = int.from_bytes(data[position : position + length_size], "big")
+        if nal_length < minimum_header:
+            return False
+        if position + length_size + nal_length > len(data):
+            # This NAL crosses the candidate break; the continuation supplies its tail.
+            return True
+        nal = data[position + length_size : position + length_size + nal_length]
+        if not _nal_valid(nal, family):
+            return False
+        position += length_size + nal_length
+    return True
+
+
+def reassemble_with_sample_tables(
+    image_path: Path | str,
+    movie: Movie,
+    recipe: dict,
+    file_size: int,
+    *,
+    cluster_size: int | None,
+    cluster_base: int | None,
+    search_window: int = 256 * 1024 * 1024,
+    cancel: Callable[[], bool] | None = None,
+) -> ReassemblyResult | None:
+    """Repair fragmented mdat runs by validating NAL samples at cluster-aligned candidates."""
+    track = movie.video
+    if track is None or track.family is None or not cluster_size or cluster_base is None:
+        return None
+    image = Path(image_path)
+    image_size = image.stat().st_size
+    segments = _flatten_recipe(recipe)
+    if not segments or segments[-1]["logical_end"] != file_size:
+        return None
+    sample_offsets = sample_offsets_for_track(track)
+    if len(sample_offsets) != track.sample_count:
+        return None
+
+    with image.open("rb") as handle:
+        for _attempt in range(64):
+            if cancel is not None and cancel():
+                raise ReassemblyError("cancelled")
+            reader = SegmentReader(handle, segments)
+            validation = validate_track(reader, track)
+            if validation.valid:
+                method = "sample_table_contiguous" if len(segments) == 1 else "sample_table_fragments"
+                return ReassemblyResult(
+                    recipe=_segments_to_recipe(segments),
+                    method=method,
+                    details={
+                        "validated_samples": track.sample_count,
+                        "fragments": len(segments),
+                    },
+                )
+            bad = validation.first_bad_sample
+            if bad is None or bad >= len(sample_offsets):
+                return None
+            sample_offset = sample_offsets[bad]
+            sample_size = track.sample_sizes[bad]
+            low_limit = 0 if bad == 0 else sample_offsets[bad - 1] + track.sample_sizes[bad - 1]
+            raw_breaks = _candidate_breaks(
+                low_limit, sample_offset, sample_size, cluster_size, file_size
+            )
+            # A break above the real one would place already-corrupt bytes in
+            # the preserved prefix. Filter those out cheaply before scanning.
+            breaks = [
+                value
+                for value in raw_breaks
+                if _prefix_part_is_valid(reader, track, sample_offset, sample_size, value)
+            ]
+            if not breaks:
+                return None
+            chosen: tuple[list[dict], int] | None = None
+            for break_at in breaks:
+                containing = next(
+                    (
+                        segment
+                        for segment in segments
+                        if segment["logical_start"] <= break_at < segment["logical_end"]
+                    ),
+                    None,
+                )
+                if containing is None:
+                    continue
+                if containing["kind"] != "image":
+                    old_physical = 0
+                else:
+                    old_physical = containing["offset"] + (break_at - containing["logical_start"])
+                first_physical = old_physical + ((cluster_base - old_physical) % cluster_size)
+                window_end = min(image_size, first_physical + search_window)
+                remaining = file_size - break_at
+                if remaining <= 0:
+                    continue
+                prefix = _clip_segments(segments, 0, break_at)
+                if not prefix or prefix[-1]["logical_end"] != break_at:
+                    continue
+                physical = first_physical
+                checked_candidates = 0
+                while physical + remaining <= image_size and physical < window_end:
+                    checked_candidates += 1
+                    if checked_candidates > 200000:
+                        break
+                    if cancel is not None and cancel():
+                        raise ReassemblyError("cancelled")
+                    trial = _prefix_with_continuation(prefix, break_at, physical, remaining)
+                    trial_reader = SegmentReader(handle, trial)
+                    probe_start = max(0, bisect.bisect_right(sample_offsets, break_at) - 1)
+                    first_sample = validate_track(
+                        trial_reader,
+                        track,
+                        start_sample=probe_start,
+                        max_samples=1,
+                    )
+                    if first_sample.valid:
+                        probe = validate_track(
+                            trial_reader,
+                            track,
+                            start_sample=probe_start,
+                            max_samples=48,
+                            max_bytes=2 * 1024 * 1024,
+                        )
+                        if probe.valid and probe.checked_samples > 0:
+                            chosen = (trial, physical)
+                            break
+                    physical += cluster_size
+                if chosen is not None:
+                    break
+            if chosen is None:
+                return None
+            segments = chosen[0]
+        return None
+
+
+def reconstruct_missing_moov(
+    image_path: Path | str,
+    recipe: dict,
+    reference: Movie,
+    *,
+    cancel: Callable[[], bool] | None = None,
+) -> ReassemblyResult | None:
+    """Use a healthy camera reference to synthesize a missing moov for ftyp+mdat files."""
+    image = Path(image_path)
+    with RecipeReader(recipe, image) as reader:
+        if parse_movie(reader) is not None:
+            return None
+        from .mp4 import iter_boxes
+
+        boxes = iter_boxes(reader, 0, reader.size, max_boxes=100)
+        if not boxes or boxes[0].type != "ftyp":
+            return None
+        mdat = next((box for box in boxes if box.type == "mdat"), None)
+        if mdat is None:
+            return None
+        if mdat.end > reader.size:
+            return None
+        payload_length = mdat.data_end - mdat.data_start
+        if payload_length <= 0:
+            return None
+        built = reconstruct_movie_with_reference(
+            reference,
+            reader,
+            reader,
+            mdat,
+            recipe,
+            payload_length,
+        )
+        if built is None:
+            return None
+        return ReassemblyResult(
+            recipe=built["recipe"],
+            method="reference_moov",
+            details={
+                "reference_codec": built.get("codec"),
+                "sample_count": built.get("sample_count"),
+                "duration_seconds": built.get("duration_seconds"),
+            },
+        )
