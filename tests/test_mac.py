@@ -43,7 +43,9 @@ class DeviceSafetyTests(unittest.TestCase):
                     normalize_device_id(bad)
 
     def test_external_whole_disk_is_accepted(self) -> None:
-        info = self.platform(make_external_runner_handler(self.tmp)).require_external_device("disk4")
+        info = self.platform(
+            make_external_runner_handler(self.tmp, source_bytes=b"x" * 4096)
+        ).require_external_device("disk4")
         self.assertFalse(info.internal)
         self.assertEqual(info.device_id, "disk4")
         self.assertEqual(info.raw_node, "/dev/rdisk4")

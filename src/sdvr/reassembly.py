@@ -250,7 +250,10 @@ def reassemble_with_sample_tables(
                 return None
             sample_offset = sample_offsets[bad]
             sample_size = track.sample_sizes[bad]
-            low_limit = 0 if bad == 0 else sample_offsets[bad - 1] + track.sample_sizes[bad - 1]
+            # The corrupting break can lie inside the previous sample: a damaged
+            # NAL payload may still pass a header-only check, so the first
+            # failing sample can be one after the physical break.
+            low_limit = 0 if bad == 0 else sample_offsets[bad - 1]
             raw_breaks = _candidate_breaks(
                 low_limit, sample_offset, sample_size, cluster_size, file_size
             )
@@ -346,7 +349,7 @@ def reconstruct_missing_moov(
             return None
         if mdat.end > reader.size:
             return None
-        payload_length = mdat.data_end - mdat.data_start
+        payload_length = mdat.end - mdat.data_start
         if payload_length <= 0:
             return None
         built = reconstruct_movie_with_reference(

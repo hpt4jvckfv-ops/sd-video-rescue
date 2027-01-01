@@ -504,7 +504,7 @@ class FatWalker:
                         name_parts.append(text[: max(0, name_len)])
                 if stream is not None:
                     flags = stream[1]
-                    first_cluster = _u32(stream, 16)
+                    first_cluster = _u32(stream, 20)
                     size = _u64(stream, 24)
                     name = "".join(name_parts).strip("\x00 ")
                     if name and name not in (".", "..") and not (attrs & 0x08):

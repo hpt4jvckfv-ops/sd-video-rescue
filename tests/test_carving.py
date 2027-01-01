@@ -33,7 +33,7 @@ class CarvingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
             pdf = make_pdf()
-            mp4 = make_avc_mp4(320)
+            mp4 = make_avc_mp4(600)
             self.assertGreater(len(mp4), 4096)
             jpeg = make_jpeg()
             self.assertGreaterEqual(len(jpeg), 2048)

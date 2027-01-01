@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -48,11 +49,11 @@ class VirtualCard:
                 "-size",
                 f"{size_mb}m",
                 "-type",
-                "UDRW",
+                "UDIF",
                 "-layout",
-                "MBR",
+                "MBRSPUD",
                 "-fs",
-                "MS-DOS",
+                "FAT32",
                 "-volname",
                 "SDVRTEMP",
                 "-ov",
@@ -66,8 +67,14 @@ class VirtualCard:
         self._detach()
         self.mount()
 
+    def _whole_device(self) -> str:
+        for device in self.devices:
+            if re.fullmatch(r"disk[0-9]+", Path(device).name):
+                return device
+        return self.devices[0]
+
     def _attach(self, nomount: bool = False) -> None:
-        args = ["hdiutil", "attach", "-plist", "-nobrowse"]
+        args = ["hdiutil", "attach", "-plist", "-nobrowse", "-noverify"]
         if nomount:
             args.append("-nomount")
         args.append(str(self.image_path))
@@ -92,7 +99,7 @@ class VirtualCard:
         self._assert_virtual()
 
     def _assert_virtual(self) -> None:
-        whole = next((dev for dev in self.devices if "s" not in Path(dev).name), self.devices[0])
+        whole = self._whole_device()
         info = _run(["diskutil", "info", "-plist", whole]).stdout
         payload = plistlib.loads(info.encode("utf-8"))
         protocol = str(payload.get("BusProtocol") or payload.get("Protocol") or "")
@@ -117,7 +124,7 @@ class VirtualCard:
     def _detach(self) -> None:
         if not self.devices:
             return
-        whole = next((dev for dev in self.devices if "s" not in Path(dev).name), self.devices[0])
+        whole = self._whole_device()
         _run(["hdiutil", "detach", whole, "-force"], check=False)
         self.devices = []
         self.mountpoint = None
@@ -147,7 +154,7 @@ class VirtualCard:
         destination.parent.mkdir(parents=True, exist_ok=True)
         self._attach(nomount=True)
         try:
-            whole = next((dev for dev in self.devices if "s" not in Path(dev).name), self.devices[0])
+            whole = self._whole_device()
             info = plistlib.loads(_run(["diskutil", "info", "-plist", whole]).stdout.encode("utf-8"))
             total = int(info["TotalSize"])
             raw = f"/dev/r{Path(whole).name}"

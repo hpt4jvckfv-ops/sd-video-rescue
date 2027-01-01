@@ -272,8 +272,8 @@ def build_exfat_image(path: Path | str, files: list[ExFatSpec], *, quick_format:
         stream[1] = 0x02 if spec.no_fat_chain else 0x00
         stream[3] = len(spec.name)
         struct.pack_into("<Q", stream, 8, len(spec.data))
-        struct.pack_into("<I", stream, 16, chosen[0])
-        struct.pack_into("<Q", stream, 20, len(spec.data))
+        struct.pack_into("<I", stream, 20, chosen[0])
+        struct.pack_into("<Q", stream, 24, len(spec.data))
         root_entries.extend([bytes(file_entry), bytes(stream)])
         encoded = spec.name.encode("utf-16le")
         for index in range(0, len(encoded), 30):

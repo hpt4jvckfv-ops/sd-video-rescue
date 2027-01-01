@@ -62,7 +62,7 @@ def main() -> int:
     lines.append("- `SD-Video-Rescue-macOS-arm64` 아티팩트: `SD Video Rescue.zip` (.app 번들)")
     lines.append("- `test-and-smoke-results` 아티팩트: 테스트 로그, 복구율 CSV, 스모크 로그")
     lines.append("- 빌드가 성공한 경우 Actions 실행 페이지의 Artifacts에서 내려받아 Mac에서 압축을 풀고 앱을 실행합니다.")
-    failed = [name for name, outcome in outcomes if outcome != "success"]
+    failed = [(name, outcome) for name, outcome in outcomes if outcome != "success"]
     if failed:
         lines += ["", "### 실패로 끝난 단계", ""]
         lines += [f"- {name}: `{outcome}`" for name, outcome in failed]
