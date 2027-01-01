@@ -35,6 +35,7 @@ class VirtualCard:
 
     def __init__(self, workdir: Path, fstype: str, size_mb: int = 96) -> None:
         self.workdir = Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
         self.fstype = fstype
         self.size_mb = size_mb
         self.image_path = self.workdir / f"virtual_{fstype}.dmg"

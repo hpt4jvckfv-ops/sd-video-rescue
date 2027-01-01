@@ -262,7 +262,6 @@ def build_exfat_image(path: Path | str, files: list[ExFatSpec], *, quick_format:
         timestamp = _exfat_timestamp(spec.mtime)
         file_entry = bytearray(32)
         file_entry[0] = 0x05 if spec.deleted else 0x85
-        file_entry[1] = 2
         struct.pack_into("<H", file_entry, 4, spec.attr)
         struct.pack_into("<I", file_entry, 8, timestamp)
         struct.pack_into("<I", file_entry, 12, timestamp)
@@ -274,14 +273,17 @@ def build_exfat_image(path: Path | str, files: list[ExFatSpec], *, quick_format:
         struct.pack_into("<Q", stream, 8, len(spec.data))
         struct.pack_into("<I", stream, 20, chosen[0])
         struct.pack_into("<Q", stream, 24, len(spec.data))
-        root_entries.extend([bytes(file_entry), bytes(stream)])
         encoded = spec.name.encode("utf-16le")
+        name_entries: list[bytes] = []
         for index in range(0, len(encoded), 30):
             name_entry = bytearray(32)
             name_entry[0] = 0x41 if spec.deleted else 0xC1
             chunk = encoded[index : index + 30]
             name_entry[2 : 2 + len(chunk)] = chunk
-            root_entries.append(bytes(name_entry))
+            name_entries.append(bytes(name_entry))
+        # One stream extension entry plus ceil(name_length / 15) file-name entries.
+        file_entry[1] = 1 + len(name_entries)
+        root_entries.extend([bytes(file_entry), bytes(stream), *name_entries])
 
     if quick_format:
         fat = [0] * (fat_length_bytes // 4)
