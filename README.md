@@ -68,7 +68,7 @@ open "dist/SD Video Rescue.app"
 
 ## GitHub Actions 빌드
 
-`.github/workflows/build-macos.yml`이 GitHub의 Apple Silicon 러너(`macos-26`)에서 다음을 자동 수행합니다.
+`.github/workflows/build-macos.yml`이 GitHub의 Apple Silicon 러너(`macos-15`)에서 다음을 자동 수행합니다.
 
 1. Homebrew로 `ffmpeg`, `ddrescue`, `dylibbundler` 설치
 2. Swift Vision 도우미와 AppKit/WebKit 네이티브 창 호스트를 컴파일하고 `.app` 빌드
@@ -115,7 +115,7 @@ PYTHONPATH=src python3 -m sdvr serve
 
 ## 검증 상태
 
-이 저장소는 셸이 없는 FreeMilk iOS 환경에서 작성되었습니다. 따라서 작성 시점에는 **실제 Mac에서의 `.app` 빌드·실행과 가상 디스크 통합 테스트를 직접 실행하지 못했습니다.** 대신 GitHub Actions(`macos-26`, Apple Silicon)에서 빌드·스모크·테스트·아티팩트 업로드가 자동 실행되도록 워크플로를 추가했습니다. 첫 push 후 Actions 결과가 실제 검증 기록입니다. 실행 전 상태는 [docs/STATUS.md](docs/STATUS.md), 테스트 카드 확인 순서는 [docs/TEST_CARD_CHECKLIST.md](docs/TEST_CARD_CHECKLIST.md)를 참고하세요.
+이 저장소는 셸이 없는 FreeMilk iOS 환경에서 작성되었습니다. 따라서 작성 시점에는 **실제 Mac에서의 `.app` 빌드·실행과 가상 디스크 통합 테스트를 직접 실행하지 못했습니다.** 대신 GitHub Actions(`macos-15`, Apple Silicon)에서 빌드·스모크·테스트·아티팩트 업로드가 자동 실행되도록 워크플로를 추가했습니다. 첫 push 후 Actions 결과가 실제 검증 기록입니다. 실행 전 상태는 [docs/STATUS.md](docs/STATUS.md), 테스트 카드 확인 순서는 [docs/TEST_CARD_CHECKLIST.md](docs/TEST_CARD_CHECKLIST.md)를 참고하세요.
 
 ## 구조
 

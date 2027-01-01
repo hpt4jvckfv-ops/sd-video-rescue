@@ -34,6 +34,7 @@ def _run_capture(
     *,
     cancel: Callable[[], bool] | None = None,
     tail_limit: int = 65536,
+    timeout: float = 120.0,
 ) -> tuple[int, str, str]:
     try:
         proc = subprocess.Popen(
@@ -68,9 +69,20 @@ def _run_capture(
     for thread in threads:
         thread.start()
     cancelled = False
+    timed_out = False
+    started = time.monotonic()
     while proc.poll() is None:
         if cancel is not None and cancel():
             cancelled = True
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+            break
+        if timeout is not None and time.monotonic() - started > timeout:
+            timed_out = True
             proc.terminate()
             try:
                 proc.wait(timeout=3)
@@ -84,6 +96,9 @@ def _run_capture(
         thread.join(timeout=2)
     if cancelled:
         returncode = -15
+    if timed_out:
+        returncode = -9
+        buffers[1].extend(f"\ndecoder timed out after {timeout:g}s".encode("utf-8"))
     return (
         returncode,
         bytes(buffers[0]).decode("utf-8", "replace"),
