@@ -41,7 +41,16 @@ jobs:
           git --version
           test "$(uname -m)" = "arm64"
 
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew/downloads
+          key: brew-downloads-${{ runner.os }}-${{ runner.arch }}-v1
+          restore-keys: |
+            brew-downloads-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install Homebrew build dependencies
+        timeout-minutes: 15
         run: brew install ffmpeg ddrescue dylibbundler
 
       - name: Static syntax checks
