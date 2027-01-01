@@ -102,15 +102,28 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+
           for name in ("unit-tests.log", "integration-tests.log"):
               path = Path("test-output") / name
               if not path.is_file():
                   print(f"::error file=.github/workflows/build-macos.yml::{name} was not created")
                   continue
-              text = path.read_text(encoding="utf-8", errors="replace")
-              lines = [line.rstrip() for line in text.splitlines() if line.strip()]
-              tail = " | ".join(lines[-10:])[:900] or "log is empty"
-              print(f"::error file=.github/workflows/build-macos.yml::{name} tail: {tail}")
+              lines = [line.rstrip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+              headers = [line for line in lines if line.startswith(("FAIL:", "ERROR:"))]
+              details = []
+              for index, line in enumerate(lines):
+                  if line.startswith(("FAIL:", "ERROR:")):
+                      block = []
+                      for following in lines[index + 1 : index + 45]:
+                          if following.startswith(("FAIL:", "ERROR:", "Ran ")) or following.startswith("======"):
+                              break
+                          if following.strip() and not following.startswith("------"):
+                              block.append(following.strip())
+                      details.append(": ".join(block[-2:]) if block else line)
+              print(f"::error file=.github/workflows/build-macos.yml::{name} failures: "
+                    + (" || ".join(headers) if headers else "no FAIL/ERROR header")[:900])
+              print(f"::error file=.github/workflows/build-macos.yml::{name} reasons: "
+                    + (" || ".join(details) if details else " | ".join(lines[-8:]))[:900])
           PY
 
       - name: Write job summary
@@ -120,7 +133,15 @@ jobs:
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
           INTEGRATION_OUTCOME: ${{ steps.integration.outcome }}
-        run: python3 scripts/ci_summary.py
+        run: |
+          set +e
+          python3 scripts/ci_summary.py > build/summary.log 2>&1
+          rc=$?
+          cat build/summary.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error file=scripts/ci_summary.py::$(tail -n 6 build/summary.log | tr '\n' ' ' | cut -c1-900)"
+            exit "$rc"
+          fi
 
       - name: Upload macOS app artifact
         if: always()

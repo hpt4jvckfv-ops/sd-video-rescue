@@ -11,8 +11,17 @@ class VirtualDiskError(RuntimeError):
     pass
 
 
-def _run(args: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(args, capture_output=True, text=True, check=False)
+def _run(
+    args: list[str], check: bool = True, timeout: int = 180
+) -> subprocess.CompletedProcess[str]:
+    try:
+        proc = subprocess.run(
+            args, capture_output=True, text=True, check=False, timeout=timeout
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise VirtualDiskError(
+            f"command timed out after {timeout}s: {' '.join(args)}"
+        ) from exc
     if check and proc.returncode != 0:
         raise VirtualDiskError(
             f"command failed ({proc.returncode}): {' '.join(args)}\n{proc.stderr.strip()}"
@@ -147,6 +156,7 @@ class VirtualCard:
                 capture_output=True,
                 text=True,
                 check=False,
+                timeout=180,
             )
             if proc.returncode != 0:
                 raise VirtualDiskError(f"raw image copy failed: {proc.stderr}")

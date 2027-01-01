@@ -91,7 +91,11 @@ class DeviceSafetyTests(unittest.TestCase):
 
     def test_partition_is_refused(self) -> None:
         def handler(args):
-            return {"stdout": disk_plist("disk4s1", whole=False, parent="disk4", internal=False)}
+            return {
+                "stdout": disk_plist(
+                    "disk4", whole=False, parent="disk4", internal=False
+                )
+            }
 
         with self.assertRaisesRegex(SafetyError, "not a whole physical disk"):
             self.platform(handler).query_device("disk4")

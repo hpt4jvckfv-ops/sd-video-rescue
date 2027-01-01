@@ -62,7 +62,7 @@ class RealDdrescueTests(unittest.TestCase):
         self.service = ImagingService(
             RegularFilePlatform(self.source),
             self.runner,
-            which=ddrescue_path,
+            which=lambda _name: ddrescue_path(),
         )
 
     def test_real_ddrescue_full_image_matches_source_sha256(self) -> None:
