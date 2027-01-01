@@ -180,9 +180,24 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 plutil -lint "$APP/Contents/Info.plist"
 
 echo "== Ad-hoc signing =="
-codesign --force --deep --sign - "$APP/Contents/Resources/backend"
-codesign --force --deep --sign - "$APP"
+find "$APP/Contents/Frameworks/third_party" -type f -name "*.dylib" \
+  -exec codesign --force --sign - {} \;
+find "$APP/Contents/Resources/backend" -type d -name "*.framework" -prune \
+  -exec codesign --force --deep --sign - {} \;
+find "$APP/Contents/Resources/backend" -type f \( -name "*.dylib" -o -name "*.so" \) \
+  -exec codesign --force --sign - {} \;
+for binary in \
+  "$APP/Contents/MacOS/SD Video Rescue" \
+  "$APP/Contents/MacOS/ffmpeg" \
+  "$APP/Contents/MacOS/ffprobe" \
+  "$APP/Contents/MacOS/ddrescue" \
+  "$APP/Contents/MacOS/vision_helper" \
+  "$APP/Contents/Resources/backend/SDVRBackend"; do
+  codesign --force --sign - "$binary"
+done
+codesign --force --sign - "$APP"
 xattr -cr "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "== Sanity-checking bundled executables =="
 file "$APP/Contents/MacOS/SD Video Rescue"
