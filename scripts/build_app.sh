@@ -37,6 +37,7 @@ if ! command -v xcrun >/dev/null 2>&1; then
   exit 1
 fi
 SWIFTC="$(xcrun --find swiftc)"
+MACOS_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 
 FFMPEG="$(command -v ffmpeg || true)"
 if [ -z "$FFMPEG" ] && command -v brew >/dev/null 2>&1; then
@@ -58,7 +59,7 @@ rm -rf build dist
 mkdir -p build/bin build/pyinstaller
 
 echo "== Compiling on-device Vision helper =="
-"$SWIFTC" -O -target "arm64-apple-macosx$MIN_MACOS" \
+"$SWIFTC" -O -sdk "$MACOS_SDK" -target "arm64-apple-macosx$MIN_MACOS" \
   -framework Foundation -framework Vision -framework ImageIO -framework CoreGraphics \
   swift/vision_helper.swift -o build/bin/vision_helper
 
@@ -112,7 +113,7 @@ cp build/bin/vision_helper "$APP/Contents/MacOS/vision_helper"
 chmod u+w "$APP/Contents/MacOS/ffmpeg" "$APP/Contents/MacOS/ffprobe" "$APP/Contents/MacOS/ddrescue" "$APP/Contents/MacOS/vision_helper"
 
 echo "== Compiling native macOS window host =="
-"$SWIFTC" -O -parse-as-library -target "arm64-apple-macosx$MIN_MACOS" \
+"$SWIFTC" -O -parse-as-library -sdk "$MACOS_SDK" -target "arm64-apple-macosx$MIN_MACOS" \
   -framework Cocoa -framework WebKit -framework UserNotifications \
   swift/SDVideoRescueApp.swift -o "$APP/Contents/MacOS/SD Video Rescue"
 chmod u+w "$APP/Contents/MacOS/SD Video Rescue"

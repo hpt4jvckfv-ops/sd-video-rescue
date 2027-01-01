@@ -114,30 +114,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let appMenu = NSMenu()
         appMenu.addItem(
             withTitle: "SD Video Rescue 정보",
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            action: Selector(("orderFrontStandardAboutPanel:")),
             keyEquivalent: ""
         )
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "SD Video Rescue 숨기기",
-            action: #selector(NSApplication.hide(_:)),
+            action: Selector(("hide:")),
             keyEquivalent: "h"
         )
         let hideOthers = appMenu.addItem(
             withTitle: "기타 숨기기",
-            action: #selector(NSApplication.hideOtherApplications(_:)),
+            action: Selector(("hideOtherApplications:")),
             keyEquivalent: "h"
         )
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(
             withTitle: "모두 보기",
-            action: #selector(NSApplication.unhideAllApplications(_:)),
+            action: Selector(("unhideAllApplications:")),
             keyEquivalent: ""
         )
         appMenu.addItem(.separator())
         appMenu.addItem(
             withTitle: "SD Video Rescue 종료",
-            action: #selector(NSApplication.terminate(_:)),
+            action: Selector(("terminate:")),
             keyEquivalent: "q"
         )
         appItem.submenu = appMenu
@@ -158,10 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let windowItem = NSMenuItem()
         mainMenu.addItem(windowItem)
         let windowMenu = NSMenu(title: "윈도우")
-        windowMenu.addItem(withTitle: "최소화", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        windowMenu.addItem(withTitle: "확대/축소", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "최소화", action: Selector(("performMiniaturize:")), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "확대/축소", action: Selector(("performZoom:")), keyEquivalent: "")
         windowMenu.addItem(.separator())
-        windowMenu.addItem(withTitle: "모두 앞으로 가져오기", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "모두 앞으로 가져오기", action: Selector(("arrangeInFront:")), keyEquivalent: "")
         windowItem.submenu = windowMenu
 
         NSApp.mainMenu = mainMenu
