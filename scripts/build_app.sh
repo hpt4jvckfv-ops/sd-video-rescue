@@ -120,12 +120,20 @@ chmod u+w "$APP/Contents/MacOS/SD Video Rescue"
 
 echo "== Bundling non-system dylibs for CLI tools =="
 mkdir -p "$APP/Contents/Frameworks/third_party"
-dylibbundler -of -cd -b \
+if ! dylibbundler -of -cd -b \
   -x "$APP/Contents/MacOS/ffmpeg" \
   -x "$APP/Contents/MacOS/ffprobe" \
   -x "$APP/Contents/MacOS/ddrescue" \
   -d "$APP/Contents/Frameworks/third_party" \
-  -p "@executable_path/../Frameworks/third_party/"
+  -p "@executable_path/../Frameworks/third_party/" \
+  >build/dylibbundler.log 2>&1; then
+  echo "dylibbundler failed; tail and non-warning output follow:" >&2
+  echo "--- tail ---" >&2
+  tail -n 40 build/dylibbundler.log >&2 || true
+  echo "--- non-warning ---" >&2
+  grep -v "warning:" build/dylibbundler.log | tail -n 20 >&2 || true
+  exit 1
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
