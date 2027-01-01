@@ -59,11 +59,20 @@ jobs:
           node --check web/app.js
           node --check web/native.js
 
+      - name: Cache pip downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/pip
+          key: pip-${{ runner.os }}-${{ runner.arch }}-pyinstaller-v1
+          restore-keys: |
+            pip-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Prepare output folders
         run: mkdir -p test-output build
 
       - name: Build self-contained macOS app
         id: build
+        timeout-minutes: 15
         run: |
           set -o pipefail
           bash scripts/build_app.sh 2>&1 | tee test-output/build.log

@@ -67,7 +67,11 @@ echo "== Creating build virtual environment =="
 if [ ! -x .build-venv/bin/python ]; then
   "$PYTHON" -m venv .build-venv
 fi
-.build-venv/bin/python -m pip install --upgrade pip pyinstaller >/dev/null
+if ! .build-venv/bin/python -c "import PyInstaller" >/dev/null 2>&1; then
+  .build-venv/bin/python -m pip install \
+    --disable-pip-version-check --no-input --timeout 30 --retries 2 \
+    pyinstaller >/dev/null
+fi
 
 echo "== Building bundled Python recovery engine (onedir) =="
 .build-venv/bin/python -m PyInstaller \
