@@ -51,11 +51,20 @@ jobs:
           node --check web/native.js
 
       - name: Prepare output folders
-        run: mkdir -p test-output
+        run: mkdir -p test-output build
 
       - name: Build self-contained macOS app
         id: build
-        run: bash scripts/build_app.sh
+        run: |
+          set -o pipefail
+          bash scripts/build_app.sh 2>&1 | tee test-output/build.log
+
+      - name: Report build failure details
+        if: failure()
+        run: |
+          if [ -s test-output/build.log ]; then
+            echo "::error file=scripts/build_app.sh::$(tail -n 12 test-output/build.log | tr '\n' ' ' | cut -c1-900)"
+          fi
 
       - name: Smoke test bundled app and runtime tools
         id: smoke
