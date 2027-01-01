@@ -18,6 +18,10 @@ def markdown_table(header: list[str], rows: list[list[str]]) -> list[str]:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     outcomes = [
         ("macOS 앱 빌드", os.environ.get("BUILD_OUTCOME", "skipped")),
         ("번들 스모크 테스트", os.environ.get("SMOKE_OUTCOME", "skipped")),
@@ -66,8 +70,11 @@ def main() -> int:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     text = "\n".join(lines) + "\n"
     if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as handle:
-            handle.write(text)
+        try:
+            with open(summary_path, "a", encoding="utf-8", errors="replace") as handle:
+                handle.write(text)
+        except Exception as exc:
+            print(f"Could not append job summary: {exc}", file=sys.stderr)
     print(text)
     return 0
 

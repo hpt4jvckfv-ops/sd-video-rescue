@@ -95,6 +95,30 @@ jobs:
             tests.integration.test_real_ddrescue \
             2>&1 | tee test-output/integration-tests.log
 
+      - name: Report test diagnostics
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for name in ("unit-tests.log", "integration-tests.log"):
+              path = Path("test-output") / name
+              if not path.is_file():
+                  print(f"::error file=.github/workflows/build-macos.yml::{name} was not created")
+                  continue
+              text = path.read_text(encoding="utf-8", errors="replace")
+              lines = [
+                  line.strip()
+                  for line in text.splitlines()
+                  if any(key in line for key in (
+                      "FAIL", "ERROR", "Traceback", "Error:", "error:", "Exception",
+                      "AssertionError", "FAILED", "Ran ", "OK", "skipped", "hdiutil",
+                      "not found", "Permission denied", "ModuleNotFoundError",
+                  ))
+              ]
+              tail = " | ".join(lines[-8:])[:900] or "log has no diagnostic lines"
+              print(f"::error file=.github/workflows/build-macos.yml::{name}: {tail}")
+          PY
+
       - name: Write job summary
         if: always()
         env:
