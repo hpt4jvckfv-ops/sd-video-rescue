@@ -23,6 +23,9 @@ README.md
 pyproject.toml
 scripts/
   check_environment.sh
+  build_app.sh
+  make_icon.py
+  ci_smoke_app.sh
 src/sdvr/
   __init__.py
   __main__.py
@@ -32,11 +35,22 @@ src/sdvr/
   imaging.py
   mac.py
   system.py
+  app.py
+  server.py
+  ... recovery engine modules ...
+swift/
+  SDVideoRescueApp.swift   # native AppKit host, WKWebView, macOS integration
+  vision_helper.swift
+web/
+  index.html
+  app.js
+  native.js                # WKWebView native bridge with browser fallback
+  style.css
 tests/
   helpers.py
   test_mac.py
   test_imaging.py
-  integration/        # 2단계 전에 추가할 가상 디스크 테스트
+  integration/        # virtual disk tests
 docs/
   PLAN.md
   TEST_PLAN.md

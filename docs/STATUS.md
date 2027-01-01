@@ -5,6 +5,7 @@
 아래 항목은 코드는 작성했지만 이 환경에서 직접 실행 확인하지 못했습니다. GitHub Actions(`.github/workflows/build-macos.yml`)가 push 시 자동으로 검증하도록 추가했으며, 첫 실행 결과를 기준으로 남은 문제를 고쳐야 합니다.
 
 - `scripts/build_app.sh`로 `.app` 생성·코드 서명·실행 (GitHub Actions의 `Build self-contained macOS app`, `Smoke test bundled app and runtime tools` 단계)
+- Swift 네이티브 호스트(`SDVideoRescueApp.swift`) 컴파일과 WKWebView 창 실행
 - 단위 테스트 전체 실행
 - macOS `hdiutil`/`newfs_msdos`/`newfs_exfat` 기반 6개 가상 디스크 시나리오와 복구율 표 생성
 - 실제 `ffmpeg`로 만든 H.264/HEVC 영상의 카빙·재조립·디코딩
@@ -13,7 +14,8 @@
 
 ## 구현상 알려진 한계
 
-- **UI 형태**: `.app`은 PyInstaller로 만든 런처가 로컬 HTTP 서버를 띄우고 기본 브라우저를 여는 방식입니다. 별도 설치 없는 단일 `.app`이지만 완전한 네이티브 SwiftUI 창은 아닙니다.
+- **UI 형태**: `.app`의 실행 파일은 Swift/AppKit 네이티브 호스트이며, 자체 WKWebView 창에서 한국어 웹 UI를 표시합니다. 기본 브라우저를 열지 않고, 복구 엔진은 앱 번들 안의 자식 프로세스로 실행됩니다. 화면 자체는 SwiftUI가 아니라 웹 UI를 네이티브 창에 내장한 하이브리드 방식입니다.
+- **macOS 연동**: 기본 폴더 선택 창(`NSOpenPanel`), Finder 열기(`NSWorkspace`), Dock 진행률 배지, 완료·중단 알림을 사용합니다. 알림 권한은 첫 실행 때 macOS가 한 번 묻습니다.
 - **로컬 AI**: 외부 AI 모델을 번들하지 않고 macOS 내장 Vision(`VNClassifyImageRequest`, `VNGenerateImageFeaturePrintRequest`)과 프레임 품질 지표를 사용합니다. 장면 검색은 Vision 라벨의 한국어/영어 키워드 기반이며, 임의의 자연어 문장을 이해하는 CLIP 임베딩 검색은 아닙니다. 화면 깨짐 판별도 디코딩 오류 + 휘도·평탄 블록·색 편향·특징 거리 기반의 추정입니다.
 - **moov 없는 영상**: 참조 영상의 `stsd`/타이밍 정보로 `ftyp+moov+mdat` 영상 전용 MP4를 재구성합니다. 오디오 트랙은 포함하지 않으며, 조각난 상태에서 moov까지 사라진 영상은 실패할 수 있습니다.
 - **조각 재조립**: 조각 경계가 클러스터 경계이고, 같은 카메라 영상의 샘플 테이블을 해석할 수 있으며, 다음 조각이 앞쪽 물리 영역에서 검색 창 안에 있는 경우를 대상으로 합니다. 카메라가 임의 순서로 클러스터를 할당한 경우 실패할 수 있습니다.

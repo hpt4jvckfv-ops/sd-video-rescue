@@ -126,6 +126,35 @@
     return data;
   }
 
+  function nativeBridge() {
+    return window.sdvrBridge && window.sdvrBridge.available ? window.sdvrBridge : null;
+  }
+
+  function notifyNative(title, body) {
+    try {
+      nativeBridge()?.notify(title, body);
+    } catch (error) {
+      // Notifications are optional; recovery must continue if the native hook fails.
+    }
+  }
+
+  function setNativeProgress(value) {
+    try {
+      nativeBridge()?.setProgress(value);
+    } catch (error) {
+      // Dock progress is optional.
+    }
+  }
+
+  async function chooseFolder(purpose, defaultPath) {
+    const bridge = nativeBridge();
+    if (bridge && typeof bridge.pickFolder === "function") {
+      const path = await bridge.pickFolder(purpose, defaultPath || "");
+      return { path };
+    }
+    return api("/api/pick-folder", { method: "POST", body: { purpose } });
+  }
+
   let toastTimer = null;
   function toast(message, isError = false) {
     const node = $("#toast");
@@ -340,7 +369,7 @@
 
   async function pickImageRoot() {
     try {
-      const result = await api("/api/pick-folder", { method: "POST", body: { purpose: "image" } });
+      const result = await chooseFolder("image", state.imageRoot);
       state.imageRoot = result.path;
       $("#imageRootLabel").textContent = state.imageRoot;
       await checkDestination(true);
@@ -351,7 +380,7 @@
 
   async function pickRecoveryRoot() {
     try {
-      const result = await api("/api/pick-folder", { method: "POST", body: { purpose: "recovery" } });
+      const result = await chooseFolder("recovery", state.recoveryRoot);
       state.recoveryRoot = result.path;
       $("#recoveryRootLabel").textContent = state.recoveryRoot;
       return true;
@@ -470,6 +499,7 @@
       ? "중단됨"
       : job.status === "error" ? "오류" : "진행 중";
     const running = ["queued", "running", "cancelling"].includes(job.status);
+    setNativeProgress(running ? percent : null);
     $("#cancelJobBtn").hidden = !running;
     $("#cancelJobBtn").disabled = job.status === "cancelling" || Boolean(job.cancel_requested);
     $("#cancelJobBtn").textContent = job.status === "cancelling" ? "중단하는 중…" : "중단";
@@ -515,12 +545,15 @@
         stopJobPolling();
         state.jobId = null;
         state.currentJob = null;
+        setNativeProgress(null);
         toast("분석이 완료되었습니다.");
+        notifyNative("복구 완료", "분석이 완료되었습니다. 결과를 확인하세요.");
         await openSession(job.session_id);
         return;
       }
       if (job.status === "paused" || job.status === "error") {
         stopJobPolling();
+        setNativeProgress(null);
         $("#resumeJobBtn").hidden = false;
         $("#backHomeBtn").hidden = false;
         $("#resumeJobBtn").textContent = job.status === "paused" ? "이어하기" : "다시 시도";
@@ -538,6 +571,12 @@
         }
         if (job.status === "error" && job.error) {
           toast(job.error, true);
+          notifyNative("복구 오류", job.error);
+        } else {
+          notifyNative(
+            "복구 중단됨",
+            "작업이 중단되었습니다. 앱에서 이어하기로 계속할 수 있습니다.",
+          );
         }
       }
     } catch (error) {
@@ -815,6 +854,10 @@
       });
       state.recoveryDone = { destination: result.destination, files: result.files || [] };
       $("#recoverDoneText").textContent = `${state.recoveryDone.files.length}개 파일을 저장했습니다.\n${result.destination}`;
+      notifyNative(
+        "선택 복구 완료",
+        `${state.recoveryDone.files.length}개 파일을 저장했습니다.`,
+      );
       $("#recoverDoneDialog").showModal();
     } catch (error) {
       toast(error.message, true);
@@ -872,6 +915,11 @@
     $("#recoverDoneClose").addEventListener("click", () => $("#recoverDoneDialog").close());
     $("#openRecoveredFolder").addEventListener("click", async () => {
       if (!state.recoveryDone) return;
+      const bridge = nativeBridge();
+      if (bridge && typeof bridge.openFolder === "function") {
+        bridge.openFolder(state.recoveryDone.destination);
+        return;
+      }
       try {
         await api("/api/open-folder", {
           method: "POST",

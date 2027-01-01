@@ -1,11 +1,14 @@
 #!/bin/bash
-# Build a self-contained Apple Silicon .app. Build-time prerequisites:
-#   brew install ffmpeg ddrescue dylibbundler
+# Build a self-contained Apple Silicon .app.
+# Build-time prerequisites: brew install ffmpeg ddrescue dylibbundler
 # Python 3.10+, Xcode command line tools, and network for PyInstaller are needed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+VERSION="0.2.0"
+MIN_MACOS="13.0"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "This build script must run on macOS." >&2
@@ -55,7 +58,7 @@ rm -rf build dist
 mkdir -p build/bin build/pyinstaller
 
 echo "== Compiling on-device Vision helper =="
-"$SWIFTC" -O \
+"$SWIFTC" -O -target "arm64-apple-macos$MIN_MACOS" \
   -framework Foundation -framework Vision -framework ImageIO -framework CoreGraphics \
   swift/vision_helper.swift -o build/bin/vision_helper
 
@@ -65,11 +68,10 @@ if [ ! -x .build-venv/bin/python ]; then
 fi
 .build-venv/bin/python -m pip install --upgrade pip pyinstaller >/dev/null
 
-echo "== Running PyInstaller =="
+echo "== Building bundled Python recovery engine (onedir) =="
 .build-venv/bin/python -m PyInstaller \
-  --noconfirm --clean --windowed \
-  --name "SD Video Rescue" \
-  --osx-bundle-identifier "local.personal.sd-video-rescue" \
+  --noconfirm --clean --onedir --console \
+  --name "SDVRBackend" \
   --paths "$ROOT/src" \
   --add-data "$ROOT/web:web" \
   --distpath "$ROOT/dist" \
@@ -77,11 +79,30 @@ echo "== Running PyInstaller =="
   --specpath "$ROOT/build" \
   "$ROOT/app_entry.py"
 
-APP="$ROOT/dist/SD Video Rescue.app"
-if [ ! -d "$APP" ]; then
-  echo "PyInstaller did not create $APP" >&2
+BACKEND="$ROOT/dist/SDVRBackend/SDVRBackend"
+if [ ! -x "$BACKEND" ]; then
+  echo "PyInstaller did not create the backend executable: $BACKEND" >&2
   exit 1
 fi
+
+APP="$ROOT/dist/SD Video Rescue.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+
+echo "== Assembling native .app bundle =="
+ditto "$ROOT/dist/SDVRBackend" "$APP/Contents/Resources/backend"
+
+echo "== Generating app icon =="
+"$PYTHON" scripts/make_icon.py build/AppIcon.png
+ICONSET="$ROOT/build/AppIcon.iconset"
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z "$size" "$size" build/AppIcon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z "$double" "$double" build/AppIcon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 echo "== Copying bundled tools into the app =="
 cp "$FFMPEG" "$APP/Contents/MacOS/ffmpeg"
@@ -90,7 +111,14 @@ cp "$DDRESCUE" "$APP/Contents/MacOS/ddrescue"
 cp build/bin/vision_helper "$APP/Contents/MacOS/vision_helper"
 chmod u+w "$APP/Contents/MacOS/ffmpeg" "$APP/Contents/MacOS/ffprobe" "$APP/Contents/MacOS/ddrescue" "$APP/Contents/MacOS/vision_helper"
 
-echo "== Bundling non-system dylibs =="
+echo "== Compiling native macOS window host =="
+"$SWIFTC" -O -parse-as-library -target "arm64-apple-macos$MIN_MACOS" \
+  -framework Cocoa -framework WebKit -framework UserNotifications \
+  swift/SDVideoRescueApp.swift -o "$APP/Contents/MacOS/SD Video Rescue"
+chmod u+w "$APP/Contents/MacOS/SD Video Rescue"
+
+echo "== Bundling non-system dylibs for CLI tools =="
+mkdir -p "$APP/Contents/Frameworks/third_party"
 dylibbundler -of -cd -b \
   -x "$APP/Contents/MacOS/ffmpeg" \
   -x "$APP/Contents/MacOS/ffprobe" \
@@ -98,16 +126,57 @@ dylibbundler -of -cd -b \
   -d "$APP/Contents/Frameworks/third_party" \
   -p "@executable_path/../Frameworks/third_party/"
 
-/usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 13.0" "$APP/Contents/Info.plist" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 13.0" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "$APP/Contents/Info.plist" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c "Set :NSHighResolutionCapable true" "$APP/Contents/Info.plist"
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>ko</string>
+  <key>CFBundleDisplayName</key>
+  <string>SD Video Rescue</string>
+  <key>CFBundleExecutable</key>
+  <string>SD Video Rescue</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>local.personal.sd-video-rescue</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>SD Video Rescue</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>$VERSION</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.utilities</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>$MIN_MACOS</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+    <key>NSAllowsArbitraryLoadsInWebContent</key>
+    <true/>
+  </dict>
+</dict>
+</plist>
+PLIST
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+plutil -lint "$APP/Contents/Info.plist"
 
 echo "== Ad-hoc signing =="
 codesign --force --deep --sign - "$APP"
 xattr -cr "$APP"
 
 echo "== Sanity-checking bundled executables =="
+file "$APP/Contents/MacOS/SD Video Rescue"
+file "$APP/Contents/Resources/backend/SDVRBackend"
 "$APP/Contents/MacOS/ddrescue" --version | head -n 1
 "$APP/Contents/MacOS/ffmpeg" -version | head -n 1
 "$APP/Contents/MacOS/ffprobe" -version | head -n 1

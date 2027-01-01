@@ -44,6 +44,12 @@ jobs:
       - name: Install Homebrew build dependencies
         run: brew install ffmpeg ddrescue dylibbundler
 
+      - name: Static syntax checks
+        run: |
+          python3 -m compileall -q src app_entry.py scripts/make_icon.py scripts/ci_summary.py
+          node --check web/app.js
+          node --check web/native.js
+
       - name: Prepare output folders
         run: mkdir -p test-output
 
@@ -138,14 +144,14 @@ jobs:
           name: SD-Video-Rescue-macOS-arm64
           path: release-assets
 
-      - name: Create or update v0.1.0 release
+      - name: Create or update v0.2.0 release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.1.0
+          TAG: v0.2.0
         run: |
           set -euo pipefail
           test -f "release-assets/SD Video Rescue.zip"
-          NOTES="Apple Silicon(M1 이상) macOS용 자동 빌드 앱입니다. zip을 두 번 풀어 SD Video Rescue.app을 응용 프로그램 폴더로 옮긴 뒤, 처음 실행 시 오른쪽 클릭 → 열기를 누르세요. ad-hoc 서명이라 Gatekeeper 경고가 나올 수 있습니다."
+          NOTES="Apple Silicon(M1 이상) macOS용 네이티브 앱입니다. 복구 엔진을 앱 안에서 실행하며 기본 브라우저를 사용하지 않습니다. Finder 폴더 선택, Finder 열기, Dock 진행률, 알림을 macOS와 연동합니다. zip을 두 번 풀어 SD Video Rescue.app을 응용 프로그램 폴더로 옮긴 뒤, 처음 실행 시 오른쪽 클릭 → 열기를 누르세요. ad-hoc 서명이라 Gatekeeper 경고가 나올 수 있습니다."
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "release-assets/SD Video Rescue.zip" --repo "$GITHUB_REPOSITORY" --clobber
           else

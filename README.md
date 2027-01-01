@@ -33,6 +33,17 @@ Apple Silicon Mac용 개인용 SD 카드 영상 복구 앱입니다. FAT32/exFAT
 - **분류**: ffmpeg 전체 디코딩으로 정상/일부 손상/손상 판정, 중복 SHA-256 정리
 - **로컬 AI**: macOS Vision 장면 라벨·특징 거리와 프레임 품질 지표로 화면 깨짐 의심 점수·장면 검색 태그 생성. 모델은 macOS에 내장된 것을 사용하며 네트워크 전송 없음
 - **리포트**: 썸네일 내장 HTML, UTF-8 CSV. 이미지 SHA-256, 파일별 SHA-256·이미지 위치·시간·출처·복구 방식 기록
+- **macOS 시스템 연동**: Swift/AppKit 네이티브 창과 WKWebView가 복구 엔진을 앱 내부 자식 프로세스로 실행합니다. 기본 브라우저를 열지 않으며, macOS 기본 폴더 선택 창, Finder에서 열기, Dock 진행률 배지, 완료·중단 알림을 사용합니다.
+
+## macOS 시스템 연동
+
+- 앱 실행 파일은 Swift/AppKit 네이티브 호스트입니다. 브라우저를 열지 않고 자체 창에 UI를 표시합니다.
+- 폴더 선택은 macOS 기본 `NSOpenPanel`을 사용합니다.
+- 복구 폴더는 `NSWorkspace`로 Finder에서 엽니다.
+- 작업 중에는 Dock 타일에 진행률 배지를 표시합니다.
+- 복구 완료·중단·오류 시 Dock 주의 요청과 macOS 로컬 알림을 사용합니다.
+- 복구 엔진은 앱 번들 안의 자식 프로세스로 실행되며, 앱 종료 시 함께 정리됩니다. 엔진 로그는 `~/Library/Logs/SDVideoRescue/backend.log`에 남습니다.
+- 로컬 HTTP 서버는 `127.0.0.1`에만 바인딩되고, UI에는 매 실행마다 새 세션 토큰이 주입됩니다.
 
 ## 빌드 (개발자 1회)
 
@@ -47,23 +58,25 @@ open "dist/SD Video Rescue.app"
 빌드 스크립트가 수행하는 일:
 
 - 로컬 `vision_helper`를 Swift로 컴파일
-- PyInstaller로 Python 런타임과 웹 UI를 `.app`에 포함
+- PyInstaller `--onedir`로 Python 복구 엔진과 웹 UI를 앱 번들 안에 포함
+- Swift/AppKit·WebKit으로 네이티브 macOS 창 호스트를 컴파일해 앱 실행 파일로 사용
 - `ffmpeg`, `ffprobe`, `ddrescue`와 비시스템 dylib을 앱 번들에 포함
+- 앱 아이콘을 생성해 `.icns`로 포함
 - ad-hoc 코드 서명, zip 생성
 
-빌드 후에는 Homebrew나 Python이 없는 상태에서도 `.app` 하나로 동작하도록 설계되어 있습니다. (서명은 ad-hoc이므로 이 개인용 Mac에서만 사용)
+빌드 후에는 Homebrew나 Python이 없는 상태에서도 `.app` 하나로 동작하도록 설계되어 있습니다. 복구 엔진은 앱의 `Contents/Resources/backend`에서 실행되고, 네이티브 호스트가 종료될 때 함께 정리됩니다. (서명은 ad-hoc이므로 이 개인용 Mac에서만 사용)
 
 ## GitHub Actions 빌드
 
 `.github/workflows/build-macos.yml`이 GitHub의 Apple Silicon 러너(`macos-15`)에서 다음을 자동 수행합니다.
 
 1. Homebrew로 `ffmpeg`, `ddrescue`, `dylibbundler` 설치
-2. Swift Vision 도우미 컴파일과 `.app` 빌드
-3. 번들된 `.app`을 브라우저 없이 실행해 로컬 API·UI·번들 도구를 스모크 테스트
+2. Swift Vision 도우미와 AppKit/WebKit 네이티브 창 호스트를 컴파일하고 `.app` 빌드
+3. 번들된 `.app`의 네이티브 실행 파일에서 백엔드 모드로 로컬 API·UI·번들 도구를 스모크 테스트
 4. 단위 테스트와 가상 디스크·실제 ddrescue 통합 테스트 실행
 5. 테스트가 실패해도 앱과 로그를 아티팩트로 업로드한 뒤, 마지막 단계에서 전체 성공/실패 판정
 
-트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. `main` 브랜치에서 모든 빌드·테스트가 통과하면 `v0.1.0` GitHub Release에 `SD Video Rescue.zip`을 자동 첨부하거나 갱신합니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
+트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. `main` 브랜치에서 모든 빌드·테스트가 통과하면 `v0.2.0` GitHub Release에 `SD Video Rescue.zip`을 자동 첨부하거나 갱신합니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
 
 - `SD-Video-Rescue-macOS-arm64` → `SD Video Rescue.zip` (실행용 `.app`)
 - `test-and-smoke-results` → 테스트 로그, `virtual_disk_results.csv`, 스모크 로그
@@ -107,10 +120,13 @@ PYTHONPATH=src python3 -m sdvr serve
 ## 구조
 
 ```text
-app_entry.py               PyInstaller 진입점
+app_entry.py               PyInstaller 복구 엔진 진입점
+swift/SDVideoRescueApp.swift  네이티브 macOS 창·WKWebView·시스템 연동
 swift/vision_helper.swift  macOS Vision 로컬 분석 도우미
-web/                       한국어 UI (HTML/CSS/JS)
+web/                       한국어 UI (HTML/CSS/JS, native.js 브리지 포함)
 scripts/build_app.sh       .app 빌드 스크립트
+scripts/make_icon.py       앱 아이콘 생성
+scripts/ci_smoke_app.sh     빌드된 앱 스모크 테스트
 scripts/check_environment.sh
 src/sdvr/
   app.py                   .app 진입점

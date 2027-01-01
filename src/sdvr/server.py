@@ -6,7 +6,9 @@ import os
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -734,12 +736,41 @@ def create_server(app: AppState, port: int = 0) -> AppHTTPServer:
     return AppHTTPServer(("127.0.0.1", port), SDVRHandler, app)
 
 
-def serve(app: AppState | None = None, *, port: int = 0, open_browser: bool = True) -> None:
-    import time
+def _watch_parent(server: AppHTTPServer, parent_pid: int) -> None:
+    while True:
+        if os.getppid() != parent_pid:
+            server.shutdown()
+            return
+        time.sleep(0.5)
 
+
+def serve(
+    app: AppState | None = None,
+    *,
+    port: int = 0,
+    open_browser: bool = True,
+    ready_file: Path | str | None = None,
+    parent_pid: int | None = None,
+) -> None:
     application = app or AppState()
     server = create_server(application, port=port)
     url = f"http://127.0.0.1:{server.server_port}/"
+    ready_path = Path(ready_file) if ready_file else None
+    if ready_path is not None:
+        try:
+            _atomic_write_json(
+                ready_path,
+                {"url": url, "token": application.token, "pid": os.getpid()},
+            )
+        except OSError as exc:
+            print(f"Could not write ready file: {exc}", file=sys.stderr)
+    if parent_pid is not None and parent_pid > 0:
+        threading.Thread(
+            target=_watch_parent,
+            args=(server, parent_pid),
+            name="sdvr-parent-watch",
+            daemon=True,
+        ).start()
     if open_browser:
         webbrowser.open(url)
     try:
@@ -747,6 +778,11 @@ def serve(app: AppState | None = None, *, port: int = 0, open_browser: bool = Tr
     except KeyboardInterrupt:
         pass
     finally:
+        if ready_path is not None:
+            try:
+                ready_path.unlink()
+            except OSError:
+                pass
         with application.jobs.lock:
             jobs = list(application.jobs.jobs.values())
         for job in jobs:

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+from .runtime import runtime_tool
 from .system import find_tool
 
 # Korean search words mapped to the English labels produced by Apple's on-device
@@ -67,6 +68,9 @@ def helper_path() -> str | None:
     bundled = Path(sys.executable).resolve().parent / "vision_helper"
     if bundled.is_file():
         return str(bundled)
+    runtime = runtime_tool("vision_helper")
+    if runtime:
+        return runtime
     found = find_tool("vision_helper")
     if found:
         return found
