@@ -20,7 +20,7 @@ env:
 jobs:
   build-test-and-package:
     name: Build .app, smoke test, unit and virtual-disk tests
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Check out repository

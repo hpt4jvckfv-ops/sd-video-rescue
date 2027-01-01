@@ -172,6 +172,7 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 plutil -lint "$APP/Contents/Info.plist"
 
 echo "== Ad-hoc signing =="
+codesign --force --deep --sign - "$APP/Contents/Resources/backend"
 codesign --force --deep --sign - "$APP"
 xattr -cr "$APP"
 
