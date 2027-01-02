@@ -244,8 +244,36 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                         )
                     details.append(name)
                 else:
-                    best = sorted(canonical, key=lambda item: (abs(item.size - size), item.name))[:3]
-                    details.append(f"{name}:MISSING(near={[(i.name, i.origin, i.status, i.status_detail) for i in best]})")
+                    best = sorted(canonical, key=lambda item: (abs(item.size - size), item.name))[:5]
+                    near = [
+                        (
+                            i.name,
+                            i.size,
+                            i.origin,
+                            i.status,
+                            (i.sha256 or "")[:10],
+                        )
+                        for i in best
+                    ]
+                    details.append(
+                        f"{name}:MISSING(want={size}/{(sha or '')[:10]}, near={near})"
+                    )
+            if not canonical:
+                raw_path = Path(final_meta.get("image_path", ""))
+                raw = raw_path.read_bytes() if raw_path.is_file() else b""
+                presence = {
+                    name: self.source_data[name][:64] in raw for name in expected_names
+                }
+                from sdvr.filesystem import detect_volumes
+
+                try:
+                    volumes = [
+                        (volume.fstype, volume.offset, volume.size)
+                        for volume in detect_volumes(raw_path)
+                    ]
+                except Exception as exc:
+                    volumes = [f"error:{exc}"]
+                details.append(f"no canonical items; old_prefix_present={presence}; volumes={volumes}")
             rate = round(matched / len(expected_names) * 100.0, 1) if expected_names else 0.0
             self.results.append(
                 {

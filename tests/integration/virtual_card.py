@@ -116,9 +116,9 @@ class VirtualCard:
         base = Path(device).name
         raw = f"/dev/r{base}"
         if self.fstype == "fat32":
-            _run(["newfs_msdos", "-F", "32", "-v", "SDVRFAT", raw])
+            _run(["newfs_msdos", "-F", "32", "-c", "1", "-v", "SDVRFAT", raw])
         elif self.fstype == "exfat":
-            _run(["newfs_exfat", "-v", "SDVREX", raw])
+            _run(["newfs_exfat", "-b", "4096", "-v", "SDVREX", raw])
         else:
             raise VirtualDiskError(f"unsupported fs {self.fstype}")
 
