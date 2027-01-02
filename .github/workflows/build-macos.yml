@@ -117,31 +117,61 @@ jobs:
 
       - name: Report test diagnostics
         if: always()
+        env:
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          INTEGRATION_OUTCOME: ${{ steps.integration.outcome }}
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
 
-          for name in ("unit-tests.log", "integration-tests.log"):
+          def escape(text: str) -> str:
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def emit(level: str, title: str, message: str) -> None:
+              chunk_size = 3500
+              total = max(1, (len(message) + chunk_size - 1) // chunk_size)
+              for index in range(total):
+                  chunk = message[index * chunk_size : (index + 1) * chunk_size]
+                  suffix = f" ({index + 1}/{total})" if total > 1 else ""
+                  print(
+                      f"::{level} title={escape(title + suffix)}::"
+                      + escape(chunk)
+                  )
+
+          outcomes = {
+              "unit-tests.log": os.environ.get("UNIT_OUTCOME", ""),
+              "integration-tests.log": os.environ.get("INTEGRATION_OUTCOME", ""),
+          }
+          for name, outcome in outcomes.items():
               path = Path("test-output") / name
               if not path.is_file():
-                  print(f"::error file=.github/workflows/build-macos.yml::{name} was not created")
+                  if outcome == "failure":
+                      emit("error", f"{name} missing", f"{name} was not created")
                   continue
               lines = [line.rstrip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines()]
               headers = [line for line in lines if line.startswith(("FAIL:", "ERROR:"))]
-              details = []
+              blocks = []
               for index, line in enumerate(lines):
-                  if line.startswith(("FAIL:", "ERROR:")):
-                      block = []
-                      for following in lines[index + 1 : index + 45]:
-                          if following.startswith(("FAIL:", "ERROR:", "Ran ")) or following.startswith("======"):
-                              break
-                          if following.strip() and not following.startswith("------"):
-                              block.append(following.strip())
-                      details.append(": ".join(block[-2:]) if block else line)
-              print(f"::error file=.github/workflows/build-macos.yml::{name} failures: "
-                    + (" || ".join(headers) if headers else "no FAIL/ERROR header")[:900])
-              print(f"::error file=.github/workflows/build-macos.yml::{name} reasons: "
-                    + (" || ".join(details) if details else " | ".join(lines[-8:]))[:900])
+                  if not line.startswith(("FAIL:", "ERROR:")):
+                      continue
+                  block = [line]
+                  for following in lines[index + 1 : index + 160]:
+                      if following.startswith(("FAIL:", "ERROR:")) or following.startswith(("======", "Ran ")):
+                          break
+                      if following.strip():
+                          block.append(following.strip())
+                  blocks.append(block)
+              if blocks:
+                  for block in blocks:
+                      header = block[0]
+                      body = " | ".join(block[1:])
+                      emit("error", f"{name}: {header}", body or header)
+              elif outcome == "failure":
+                  tail = [line for line in lines if line.strip()][-25:]
+                  emit("error", f"{name}: no FAIL/ERROR header", " | ".join(tail) or "empty log")
+              elif outcome == "success":
+                  print(f"::notice title={name}::{name} passed")
           PY
 
       - name: Write job summary

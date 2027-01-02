@@ -201,6 +201,34 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         final_meta = pipeline.run()
         return final_meta, manager.catalog(final_meta["session_dir"])
 
+    @staticmethod
+    def _occurrences(raw: bytes, needle: bytes, limit: int = 3) -> list[int]:
+        found: list[int] = []
+        start = 0
+        while len(needle) > 0 and len(found) < limit:
+            position = raw.find(needle, start)
+            if position < 0:
+                break
+            found.append(position)
+            start = position + 1
+        return found
+
+    def _source_map(self, raw: bytes, name: str) -> dict[str, list[int]]:
+        data = self.source_data[name]
+        result: dict[str, list[int]] = {}
+        for label, offset in (
+            ("start", 0),
+            ("quarter", len(data) // 4),
+            ("middle", len(data) // 2),
+            ("three_quarter", 3 * len(data) // 4),
+            ("end", max(0, len(data) - 128)),
+        ):
+            window = data[offset : offset + 128]
+            positions = self._occurrences(raw, window)
+            if positions:
+                result[label] = positions
+        return result
+
     def _verify_scenario(
         self,
         *,
@@ -210,11 +238,17 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         expected_names: list[str],
         require_directory_origin: dict[str, str] | None = None,
         require_reassembled: list[str] | None = None,
+        before_image: Path | None = None,
     ) -> None:
         try:
             final_meta, catalog = self._run_pipeline(card, scenario)
             items = catalog.list_items(include_duplicates=True, limit=100000)
             canonical = [item for item in items if not item.duplicate_of]
+            raw_path = Path(final_meta.get("image_path", ""))
+            raw = raw_path.read_bytes() if raw_path.is_file() else b""
+            before_raw = b""
+            if before_image is not None and before_image.is_file():
+                before_raw = before_image.read_bytes()
             matched = 0
             matched_bytes = 0
             total_bytes = 0
@@ -252,6 +286,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                             i.origin,
                             i.status,
                             (i.sha256 or "")[:10],
+                            i.evidence.get("recovery_chain"),
                             i.evidence.get("reassembly_details"),
                             i.evidence.get("first_bad_sample"),
                         )
@@ -260,6 +295,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                     details.append(
                         f"{name}:MISSING(want={size}/{(sha or '')[:10]}, near={near})"
                     )
+                    details.append(f"{name}:SOURCE_MAP={self._source_map(raw, name)}")
                     if best and best[0].recipe:
                         try:
                             from sdvr.recipes import materialize_recipe
@@ -279,16 +315,19 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                             diff_count = sum(
                                 1 for left, right in zip(got, want) if left != right
                             ) + abs(len(got) - len(want))
+                            segments = [
+                                (seg.get("kind"), seg.get("offset"), seg.get("length"))
+                                for seg in best[0].recipe.get("segments", [])
+                            ]
                             details.append(
                                 f"{name}:DIFF(got_len={len(got)}, want_len={len(want)}, "
                                 f"first_diff={first_diff}, diff_bytes={diff_count}, "
-                                f"got_sha={hashlib.sha256(got).hexdigest()[:10]})"
+                                f"got_sha={hashlib.sha256(got).hexdigest()[:10]}, "
+                                f"segments={segments[:8]})"
                             )
                         except Exception as exc:
                             details.append(f"{name}:DIFF(error={exc})")
             if not canonical:
-                raw_path = Path(final_meta.get("image_path", ""))
-                raw = raw_path.read_bytes() if raw_path.is_file() else b""
                 presence = {
                     name: self.source_data[name][:64] in raw for name in expected_names
                 }
@@ -301,7 +340,38 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                     ]
                 except Exception as exc:
                     volumes = [f"error:{exc}"]
-                details.append(f"no canonical items; old_prefix_present={presence}; volumes={volumes}")
+                details.append(
+                    f"no canonical items; raw_len={len(raw)}; old_prefix_present={presence}; "
+                    f"volumes={volumes}"
+                )
+                for name in expected_names:
+                    details.append(f"{name}:SOURCE_MAP={self._source_map(raw, name)}")
+            if before_raw and raw:
+                changes = []
+                for name in expected_names:
+                    data = self.source_data[name]
+                    position = before_raw.find(data)
+                    if position < 0:
+                        changes.append(f"{name}:not-contiguous-in-before")
+                        continue
+                    after_region = raw[position : position + len(data)]
+                    changed = sum(
+                        1
+                        for left, right in zip(data, after_region)
+                        if left != right
+                    ) + abs(len(data) - len(after_region))
+                    first_change = next(
+                        (
+                            index
+                            for index, (left, right) in enumerate(zip(data, after_region))
+                            if left != right
+                        ),
+                        None,
+                    )
+                    changes.append(
+                        f"{name}(pos={position}, changed={changed}, first_change={first_change})"
+                    )
+                details.append(f"before_after_changes={changes}")
             rate = round(matched / len(expected_names) * 100.0, 1) if expected_names else 0.0
             self.results.append(
                 {
@@ -355,12 +425,14 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         for name in names:
             self._write(mount / name, self.source_data[name])
         card.detach()
+        before = card.snapshot_raw(self.tmp_root / f"quick_format_{fstype}_before.img")
         card.quick_format()
         self._verify_scenario(
             scenario=f"quick_format_{fstype}",
             card=card,
             operation="빠른 포맷",
             expected_names=names,
+            before_image=before,
         )
 
     def test_fat32_quick_format_carves_h264_hevc_photo_audio_document(self) -> None:
@@ -386,6 +458,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
             handle.flush()
             os.fsync(handle.fileno())
         card.detach()
+        before = card.snapshot_raw(self.tmp_root / f"fragmented_{fstype}_before.img")
         mount = card.mount()
         (mount / a_name).unlink()
         self._verify_scenario(
@@ -394,6 +467,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
             operation="조각화 후 삭제",
             expected_names=[a_name, b_name],
             require_reassembled=[a_name],
+            before_image=before,
         )
 
     def test_fat32_fragmented_deleted_video_is_reassembled(self) -> None:

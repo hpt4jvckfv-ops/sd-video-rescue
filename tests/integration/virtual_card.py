@@ -24,8 +24,9 @@ def _run(
             f"command timed out after {timeout}s: {' '.join(args)}"
         ) from exc
     if check and proc.returncode != 0:
+        output = "\n".join(part.strip() for part in (proc.stderr, proc.stdout) if part.strip())
         raise VirtualDiskError(
-            f"command failed ({proc.returncode}): {' '.join(args)}\n{proc.stderr.strip()}"
+            f"command failed ({proc.returncode}): {' '.join(args)}\n{output}"
         )
     return proc
 
@@ -41,8 +42,9 @@ class VirtualCard:
         self.image_path = self.workdir / f"virtual_{fstype}.dmg"
         if self.image_path.exists():
             self.image_path.unlink()
-        # Start with a partitioned, mountable image; the volume is then
-        # explicitly formatted FAT32/exFAT on the attached virtual device.
+        # The card is a whole-disk filesystem with no partition map (layout
+        # NONE), so quick formatting rewrites only filesystem metadata at the
+        # same offsets and leaves the old file clusters in place.
         _run(
             [
                 "hdiutil",
@@ -52,7 +54,7 @@ class VirtualCard:
                 "-type",
                 "UDIF",
                 "-layout",
-                "MBRSPUD",
+                "NONE",
                 "-fs",
                 "FAT32",
                 "-volname",
@@ -112,7 +114,7 @@ class VirtualCard:
             )
 
     def _format(self) -> None:
-        device = self.devices[-1]
+        device = self._whole_device()
         base = Path(device).name
         raw = f"/dev/r{base}"
         if self.fstype == "fat32":
@@ -125,6 +127,7 @@ class VirtualCard:
     def _detach(self) -> None:
         if not self.devices:
             return
+        _run(["/bin/sync"], check=False)
         whole = self._whole_device()
         _run(["hdiutil", "detach", whole, "-force"], check=False)
         self.devices = []
