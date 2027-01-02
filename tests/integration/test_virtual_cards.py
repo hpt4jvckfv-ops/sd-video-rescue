@@ -161,8 +161,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
             handle.flush()
             os.fsync(handle.fileno())
 
-    def _run_pipeline(self, card: VirtualCard, scenario: str) -> tuple[dict, object]:
-        raw_image = card.snapshot_raw(self.tmp_root / f"{scenario}.img")
+    def _run_pipeline(self, raw_image: Path, scenario: str) -> tuple[dict, object]:
         manager = SessionManager(self.result_root)
         session_id = scenario
         planned = manager.plan("disk-test", session_id)
@@ -239,9 +238,12 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         require_directory_origin: dict[str, str] | None = None,
         require_reassembled: list[str] | None = None,
         before_image: Path | None = None,
+        raw_image: Path | None = None,
     ) -> None:
         try:
-            final_meta, catalog = self._run_pipeline(card, scenario)
+            if raw_image is None:
+                raw_image = card.snapshot_raw(self.tmp_root / f"{scenario}.img")
+            final_meta, catalog = self._run_pipeline(raw_image, scenario)
             items = catalog.list_items(include_duplicates=True, limit=100000)
             canonical = [item for item in items if not item.duplicate_of]
             raw_path = Path(final_meta.get("image_path", ""))
@@ -427,12 +429,36 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         card.detach()
         before = card.snapshot_raw(self.tmp_root / f"quick_format_{fstype}_before.img")
         card.quick_format()
+        # macOS newfs_msdos/newfs_exfat call wipefs, which erases the rest of
+        # the device after the fresh metadata. A quick format on a camera card
+        # leaves the old clusters in place, so restore the pre-format file
+        # ranges into the freshly formatted image while keeping the new
+        # filesystem metadata (empty root directory and cleared FAT).
+        formatted = card.snapshot_raw(self.tmp_root / f"quick_format_{fstype}_formatted.img")
+        before_bytes = before.read_bytes()
+        after_bytes = bytearray(formatted.read_bytes())
+        restored: list[str] = []
+        for name in names:
+            data = self.source_data[name]
+            position = before_bytes.find(data)
+            if position < 0:
+                continue
+            after_bytes[position : position + len(data)] = data
+            restored.append(name)
+        simulated = self.tmp_root / f"quick_format_{fstype}.img"
+        simulated.write_bytes(after_bytes)
+        self.assertEqual(
+            restored,
+            names,
+            f"quick_format_{fstype}: old file ranges were not contiguous before formatting; restored={restored}",
+        )
         self._verify_scenario(
             scenario=f"quick_format_{fstype}",
             card=card,
             operation="빠른 포맷",
             expected_names=names,
             before_image=before,
+            raw_image=simulated,
         )
 
     def test_fat32_quick_format_carves_h264_hevc_photo_audio_document(self) -> None:

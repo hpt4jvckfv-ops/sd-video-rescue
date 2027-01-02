@@ -22,8 +22,10 @@ def identity_matrix() -> bytes:
     return b"".join(struct.pack(">I", v) for v in (0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000))
 
 
-def make_avc_mp4(sample_count: int = 250) -> bytes:
-    nal = bytes([0x65, 0x88, 0x84, 0x00])
+def make_avc_mp4(sample_count: int = 250, nal_payload_size: int = 0) -> bytes:
+    nal = bytes([0x65, 0x88, 0x84, 0x00]) + bytes(
+        (index * 37 + 11) % 251 for index in range(nal_payload_size)
+    )
     sample = struct.pack(">I", len(nal)) + nal
     payload = sample * sample_count
     sample_size = len(sample)
@@ -133,6 +135,80 @@ class Mp4ReassemblyTests(unittest.TestCase):
         with RecipeReader(result.recipe, image_path) as reader:
             updated = parse_movie(reader)
             self.assertTrue(validate_track(reader, updated.video).valid)
+
+    def test_verify_rejects_payload_shifted_reassembly_candidate(self) -> None:
+        original = make_avc_mp4(sample_count=12, nal_payload_size=4090)
+        reader = BytesReader(original)
+        movie = parse_movie(reader)
+        self.assertIsNotNone(movie)
+        track = movie.video
+        self.assertIsNotNone(track)
+        from sdvr.mp4 import sample_offsets_for_track
+
+        offsets = sample_offsets_for_track(track)
+        cluster = 512
+        heap = 0x10000
+        chosen: int | None = None
+        for index in range(len(offsets) - 2):
+            payload_start = offsets[index] + 8
+            payload_end = offsets[index] + track.sample_sizes[index] - 1
+            candidate = ((payload_start + cluster) // cluster) * cluster
+            while candidate + cluster <= payload_end:
+                if offsets[index + 1] > candidate + cluster:
+                    chosen = candidate
+                    break
+                candidate += cluster
+            if chosen is not None:
+                break
+        self.assertIsNotNone(chosen, "no payload-spanning cluster boundary found")
+        true_break = chosen
+        assert true_break is not None
+        self.assertGreaterEqual(true_break - cluster, offsets[0] + 8)
+
+        a_start = heap + (8 - 2) * cluster
+        b_start = a_start + true_break
+        b_clusters = 4
+        second_start = b_start + b_clusters * cluster
+        remaining = len(original) - true_break
+        image = bytearray(second_start + remaining + cluster)
+        image[a_start:b_start] = original[:true_break]
+        image[b_start:second_start] = b"B" * (b_clusters * cluster)
+        image[second_start : second_start + remaining] = original[true_break:]
+        image_path = self.tmp / "payload_shift.img"
+        image_path.write_bytes(image)
+
+        recipe = recipe_from_single_extent(a_start, len(original))
+        with RecipeReader(recipe, image_path) as fallback_reader:
+            movie = parse_movie(fallback_reader)
+            self.assertIsNotNone(movie)
+            self.assertFalse(validate_track(fallback_reader, movie.video).valid)
+
+        verified: list[bool] = []
+
+        def verify(candidate_recipe: dict, info: dict) -> bool:
+            output = self.tmp / f"verify_{len(verified)}.mp4"
+            materialize_recipe(candidate_recipe, image_path, output)
+            ok = output.read_bytes() == original
+            verified.append(ok)
+            return ok
+
+        result = reassemble_with_sample_tables(
+            image_path,
+            movie,
+            recipe,
+            len(original),
+            cluster_size=cluster,
+            cluster_base=heap,
+            search_window=16 * 1024 * 1024,
+            verify=verify,
+        )
+        self.assertIsNotNone(result)
+        self.assertTrue(result.details.get("decode_verified"))
+        self.assertTrue(verified)
+        self.assertTrue(verified[-1])
+        out = self.tmp / "verified_reassembled.mp4"
+        materialize_recipe(result.recipe, image_path, out)
+        self.assertEqual(out.read_bytes(), original)
 
     def test_missing_moov_is_reconstructed_from_reference(self) -> None:
         reference_reader = BytesReader(self.original)

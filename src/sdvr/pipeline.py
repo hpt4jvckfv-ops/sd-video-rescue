@@ -11,6 +11,7 @@ from .carving import carve_image
 from .catalog import Catalog
 from .decode import (
     DecodeError,
+    _run_capture,
     classify_media,
     extract_frame,
     extract_thumbnail,
@@ -34,6 +35,23 @@ class WorkspaceError(AnalysisError):
     pass
 
 
+def _sample_time_seconds(track, sample_index: int) -> float:
+    if sample_index <= 0 or not track.stts:
+        return 0.0
+    remaining = sample_index
+    elapsed = 0
+    for count, delta in track.stts:
+        if count <= 0 or delta <= 0:
+            continue
+        take = min(count, remaining)
+        elapsed += take * delta
+        remaining -= take
+        if remaining <= 0:
+            break
+    timescale = track.timescale or 0
+    return elapsed / timescale if timescale > 0 else 0.0
+
+
 class AnalysisPipeline:
     def __init__(
         self,
@@ -55,6 +73,7 @@ class AnalysisPipeline:
         self.ffmpeg = runtime_tool("ffmpeg")
         self.ffprobe = runtime_tool("ffprobe")
         self._ai_available = helper_path() is not None
+        self._probe_serial = 0
 
     def _progress(self, fraction: float, stage: str, message: str) -> None:
         fraction = max(0.0, min(1.0, fraction))
@@ -300,6 +319,9 @@ class AnalysisPipeline:
                     cluster_size=cluster_size,
                     cluster_base=cluster_base,
                     cancel=self.cancel,
+                    verify=lambda candidate, info, _track=track, _item=item.id: self._reassembly_decode_clean(
+                        candidate, info, _track, _item
+                    ),
                 )
             except Exception as exc:
                 evidence["reassembly_error"] = str(exc)[:300]
@@ -372,6 +394,58 @@ class AnalysisPipeline:
                     evidence["untrunc_failed"] = True
                     self.catalog.update_fields(item.id, evidence=evidence)
         self._progress(0.66, "reassembly", "조각 재조립 완료")
+
+    def _reassembly_decode_clean(self, recipe: dict, info: dict, track, item_id: str) -> bool:
+        """Decode a window around each repaired break and reject byte-corrupt repairs."""
+        if self.ffmpeg is None:
+            return True
+        self._probe_serial += 1
+        probe_path = self.tmp_dir / f"reassembly_{item_id}_{self._probe_serial}.mp4"
+        try:
+            materialize_recipe(recipe, self.image_path, probe_path, cancel=self.cancel)
+            windows: list[float] = []
+            breaks = info.get("breaks") or []
+            for entry in breaks[-4:]:
+                try:
+                    index = max(0, int(entry.get("sample_index", 0)))
+                except (TypeError, ValueError):
+                    index = 0
+                start = max(0.0, _sample_time_seconds(track, index) - 0.5)
+                if not any(abs(start - existing) < 0.25 for existing in windows):
+                    windows.append(start)
+            if not windows:
+                windows.append(0.0)
+            for start in windows:
+                command = [
+                    self.ffmpeg,
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-ss",
+                    f"{start:.3f}",
+                    "-i",
+                    str(probe_path),
+                    "-map",
+                    "0:v:0",
+                    "-t",
+                    "4",
+                    "-f",
+                    "null",
+                    "-",
+                ]
+                returncode, _stdout, stderr = _run_capture(
+                    command, cancel=self.cancel, timeout=60.0
+                )
+                if returncode != 0 or stderr.strip():
+                    return False
+            return True
+        except Exception:
+            return True
+        finally:
+            try:
+                probe_path.unlink()
+            except OSError:
+                pass
 
     def _decode_stage(self) -> None:
         pending = self.catalog.pending_items()

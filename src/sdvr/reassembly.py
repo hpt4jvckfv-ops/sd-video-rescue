@@ -4,7 +4,7 @@ import base64
 import bisect
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from .errors import SDVRError
 from .mp4 import (
@@ -209,6 +209,92 @@ def _prefix_part_is_valid(
     return True
 
 
+def _repair_trials(
+    handle,
+    segments: list[dict],
+    track,
+    sample_offsets: list[int],
+    sample_sizes: list[int],
+    bad: int,
+    *,
+    image_size: int,
+    file_size: int,
+    cluster_size: int,
+    cluster_base: int,
+    search_window: int,
+    cancel: Callable[[], bool] | None,
+) -> Iterator[tuple[list[dict], int, int]]:
+    """Yield probe-valid continuations for the sample where validation failed."""
+    sample_offset = sample_offsets[bad]
+    sample_size = sample_sizes[bad]
+    # The corrupting break can lie inside the previous sample: a damaged
+    # NAL payload may still pass a header-only check, so the first failing
+    # sample can be one after the physical break.
+    low_limit = 0 if bad == 0 else sample_offsets[bad - 1]
+    raw_breaks = _candidate_breaks(
+        low_limit, sample_offset, sample_size, cluster_size, file_size
+    )
+    reader = SegmentReader(handle, segments)
+    # A break above the real one would place already-corrupt bytes in the
+    # preserved prefix. Filter those out cheaply before scanning.
+    breaks = [
+        value
+        for value in raw_breaks
+        if _prefix_part_is_valid(reader, track, sample_offset, sample_size, value)
+    ]
+    for break_at in breaks:
+        containing = next(
+            (
+                segment
+                for segment in segments
+                if segment["logical_start"] <= break_at < segment["logical_end"]
+            ),
+            None,
+        )
+        if containing is None:
+            continue
+        if containing["kind"] != "image":
+            old_physical = 0
+        else:
+            old_physical = containing["offset"] + (break_at - containing["logical_start"])
+        first_physical = old_physical + ((cluster_base - old_physical) % cluster_size)
+        window_end = min(image_size, first_physical + search_window)
+        remaining = file_size - break_at
+        if remaining <= 0:
+            continue
+        prefix = _clip_segments(segments, 0, break_at)
+        if not prefix or prefix[-1]["logical_end"] != break_at:
+            continue
+        physical = first_physical
+        checked_candidates = 0
+        while physical + remaining <= image_size and physical < window_end:
+            checked_candidates += 1
+            if checked_candidates > 200000:
+                break
+            if cancel is not None and cancel():
+                raise ReassemblyError("cancelled")
+            trial = _prefix_with_continuation(prefix, break_at, physical, remaining)
+            trial_reader = SegmentReader(handle, trial)
+            probe_start = max(0, bisect.bisect_right(sample_offsets, break_at) - 1)
+            first_sample = validate_track(
+                trial_reader,
+                track,
+                start_sample=probe_start,
+                max_samples=1,
+            )
+            if first_sample.valid:
+                probe = validate_track(
+                    trial_reader,
+                    track,
+                    start_sample=probe_start,
+                    max_samples=48,
+                    max_bytes=2 * 1024 * 1024,
+                )
+                if probe.valid and probe.checked_samples > 0:
+                    yield trial, break_at, probe_start
+            physical += cluster_size
+
+
 def reassemble_with_sample_tables(
     image_path: Path | str,
     movie: Movie,
@@ -219,8 +305,16 @@ def reassemble_with_sample_tables(
     cluster_base: int | None,
     search_window: int = 256 * 1024 * 1024,
     cancel: Callable[[], bool] | None = None,
+    verify: Callable[[dict, dict], bool] | None = None,
 ) -> ReassemblyResult | None:
-    """Repair fragmented mdat runs by validating NAL samples at cluster-aligned candidates."""
+    """Repair fragmented mdat runs by validating NAL samples at cluster-aligned candidates.
+
+    When ``verify`` is supplied it checks a candidate recipe (for example by
+    decoding the repaired region) before a sample-table-valid repair is
+    accepted. H.264 payload bytes are not covered by sample-table validation,
+    so another candidate can look valid while replacing part of a NAL payload
+    with bytes from an unrelated file.
+    """
     track = movie.video
     if track is None or track.family is None or not cluster_size or cluster_base is None:
         return None
@@ -233,101 +327,90 @@ def reassemble_with_sample_tables(
     if len(sample_offsets) != track.sample_count:
         return None
 
+
+    def build_result(
+        trial_segments: list[dict], breaks: list[dict], decode_verified: bool
+    ) -> ReassemblyResult:
+        method = (
+            "sample_table_contiguous"
+            if len(trial_segments) == 1
+            else "sample_table_fragments"
+        )
+        return ReassemblyResult(
+            recipe=_segments_to_recipe(trial_segments),
+            method=method,
+            details={
+                "validated_samples": track.sample_count,
+                "fragments": len(trial_segments),
+                "breaks": len(breaks),
+                "decode_verified": decode_verified,
+            },
+        )
+
+
     with image.open("rb") as handle:
-        for _attempt in range(64):
+        stack: list[Iterator[tuple[list[dict], list[dict], dict]]] = []
+        node_breaks: list[dict] = []
+        fallback: tuple[list[dict], list[dict]] | None = None
+        checks = 0
+
+        def make_generator(
+            current_segments: list[dict], current_breaks: list[dict], bad: int
+        ) -> Iterator[tuple[list[dict], list[dict], dict]]:
+            for trial, break_at, probe_start in _repair_trials(
+                handle,
+                current_segments,
+                track,
+                sample_offsets,
+                track.sample_sizes,
+                bad,
+                image_size=image_size,
+                file_size=file_size,
+                cluster_size=cluster_size,
+                cluster_base=cluster_base,
+                search_window=search_window,
+                cancel=cancel,
+            ):
+                info_break = {
+                    "logical_offset": break_at,
+                    "sample_index": probe_start,
+                }
+                yield trial, current_breaks + [info_break], info_break
+
+        while True:
             if cancel is not None and cancel():
                 raise ReassemblyError("cancelled")
+            checks += 1
+            if checks > 256:
+                break
             reader = SegmentReader(handle, segments)
             validation = validate_track(reader, track)
             if validation.valid:
-                method = "sample_table_contiguous" if len(segments) == 1 else "sample_table_fragments"
-                return ReassemblyResult(
-                    recipe=_segments_to_recipe(segments),
-                    method=method,
-                    details={
-                        "validated_samples": track.sample_count,
-                        "fragments": len(segments),
-                    },
-                )
-            bad = validation.first_bad_sample
-            if bad is None or bad >= len(sample_offsets):
-                return None
-            sample_offset = sample_offsets[bad]
-            sample_size = track.sample_sizes[bad]
-            # The corrupting break can lie inside the previous sample: a damaged
-            # NAL payload may still pass a header-only check, so the first
-            # failing sample can be one after the physical break.
-            low_limit = 0 if bad == 0 else sample_offsets[bad - 1]
-            raw_breaks = _candidate_breaks(
-                low_limit, sample_offset, sample_size, cluster_size, file_size
-            )
-            # A break above the real one would place already-corrupt bytes in
-            # the preserved prefix. Filter those out cheaply before scanning.
-            breaks = [
-                value
-                for value in raw_breaks
-                if _prefix_part_is_valid(reader, track, sample_offset, sample_size, value)
-            ]
-            if not breaks:
-                return None
-            chosen: tuple[list[dict], int] | None = None
-            for break_at in breaks:
-                containing = next(
-                    (
-                        segment
-                        for segment in segments
-                        if segment["logical_start"] <= break_at < segment["logical_end"]
-                    ),
-                    None,
-                )
-                if containing is None:
+                if verify is None or verify(
+                    _segments_to_recipe(segments), {"breaks": list(node_breaks)}
+                ):
+                    return build_result(segments, node_breaks, verify is not None)
+                if fallback is None:
+                    fallback = (segments, list(node_breaks))
+            else:
+                bad = validation.first_bad_sample
+                if bad is not None and bad < len(sample_offsets):
+                    stack.append(make_generator(segments, node_breaks, bad))
+            advanced = False
+            while stack:
+                try:
+                    trial, trial_breaks, _info = next(stack[-1])
+                except StopIteration:
+                    stack.pop()
                     continue
-                if containing["kind"] != "image":
-                    old_physical = 0
-                else:
-                    old_physical = containing["offset"] + (break_at - containing["logical_start"])
-                first_physical = old_physical + ((cluster_base - old_physical) % cluster_size)
-                window_end = min(image_size, first_physical + search_window)
-                remaining = file_size - break_at
-                if remaining <= 0:
-                    continue
-                prefix = _clip_segments(segments, 0, break_at)
-                if not prefix or prefix[-1]["logical_end"] != break_at:
-                    continue
-                physical = first_physical
-                checked_candidates = 0
-                while physical + remaining <= image_size and physical < window_end:
-                    checked_candidates += 1
-                    if checked_candidates > 200000:
-                        break
-                    if cancel is not None and cancel():
-                        raise ReassemblyError("cancelled")
-                    trial = _prefix_with_continuation(prefix, break_at, physical, remaining)
-                    trial_reader = SegmentReader(handle, trial)
-                    probe_start = max(0, bisect.bisect_right(sample_offsets, break_at) - 1)
-                    first_sample = validate_track(
-                        trial_reader,
-                        track,
-                        start_sample=probe_start,
-                        max_samples=1,
-                    )
-                    if first_sample.valid:
-                        probe = validate_track(
-                            trial_reader,
-                            track,
-                            start_sample=probe_start,
-                            max_samples=48,
-                            max_bytes=2 * 1024 * 1024,
-                        )
-                        if probe.valid and probe.checked_samples > 0:
-                            chosen = (trial, physical)
-                            break
-                    physical += cluster_size
-                if chosen is not None:
-                    break
-            if chosen is None:
-                return None
-            segments = chosen[0]
+                segments, node_breaks = trial, trial_breaks
+                advanced = True
+                break
+            if not advanced:
+                break
+        if fallback is not None:
+            segments, node_breaks = fallback
+            return build_result(segments, node_breaks, False)
         return None
 
 
