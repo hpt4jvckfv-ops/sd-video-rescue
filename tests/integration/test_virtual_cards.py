@@ -252,12 +252,40 @@ class VirtualCardRecoveryTests(unittest.TestCase):
                             i.origin,
                             i.status,
                             (i.sha256 or "")[:10],
+                            i.evidence.get("reassembly_details"),
+                            i.evidence.get("first_bad_sample"),
                         )
                         for i in best
                     ]
                     details.append(
                         f"{name}:MISSING(want={size}/{(sha or '')[:10]}, near={near})"
                     )
+                    if best and best[0].recipe:
+                        try:
+                            from sdvr.recipes import materialize_recipe
+
+                            out = self.tmp_root / f"diag_{scenario}_{name}.bin"
+                            materialize_recipe(best[0].recipe, final_meta["image_path"], out)
+                            got = out.read_bytes()
+                            want = self.source_data[name]
+                            first_diff = next(
+                                (
+                                    index
+                                    for index, (left, right) in enumerate(zip(got, want))
+                                    if left != right
+                                ),
+                                None,
+                            )
+                            diff_count = sum(
+                                1 for left, right in zip(got, want) if left != right
+                            ) + abs(len(got) - len(want))
+                            details.append(
+                                f"{name}:DIFF(got_len={len(got)}, want_len={len(want)}, "
+                                f"first_diff={first_diff}, diff_bytes={diff_count}, "
+                                f"got_sha={hashlib.sha256(got).hexdigest()[:10]})"
+                            )
+                        except Exception as exc:
+                            details.append(f"{name}:DIFF(error={exc})")
             if not canonical:
                 raw_path = Path(final_meta.get("image_path", ""))
                 raw = raw_path.read_bytes() if raw_path.is_file() else b""
