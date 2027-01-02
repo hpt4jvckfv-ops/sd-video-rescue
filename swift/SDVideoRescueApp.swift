@@ -379,7 +379,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         view.autoresizingMask = [.width, .height]
         view.setValue(false, forKey: "drawsBackground")
         view.underPageBackgroundColor = .clear
-        view.scrollView.drawsBackground = false
         webView = view
         setWindowContent(view)
         view.load(URLRequest(url: url))
