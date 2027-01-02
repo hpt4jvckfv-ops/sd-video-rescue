@@ -324,6 +324,11 @@ def _repair_trials(
                 )
                 if probe_ok and probe_checked > 0:
                     yield trial, break_at, probe_start
+                    # One candidate per break is enough to test the physical
+                    # layout; continuing to scan the whole image for the same
+                    # break would be needlessly expensive when verification
+                    # rejects it.
+                    break
             physical += cluster_size
 
 
