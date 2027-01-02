@@ -9,6 +9,8 @@
     return;
   }
 
+  document.documentElement.classList.add("native-app");
+
   const pending = new Map();
   let serial = 0;
 

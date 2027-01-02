@@ -664,7 +664,7 @@
     const thumbInner = `
       <div class="thumb-fallback">${fallback}</div>
       ${hasThumb ? `<img class="item-thumb" src="${thumbUrl}" alt="" loading="lazy" onerror="this.style.display='none'">` : ""}
-      ${item.kind === "video" ? '<div class="play-overlay">▶</div>' : ""}`;
+      ${item.kind === "video" ? '<div class="play-overlay"><span class="play-glyph"></span></div>' : ""}`;
     const badges = [
       statusBadge(item.status),
       `<span class="badge">${esc(ORIGIN_KO[item.origin] || item.origin)}</span>`,

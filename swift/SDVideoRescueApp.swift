@@ -1,5 +1,6 @@
 import Cocoa
 import Darwin
+import QuartzCore
 import WebKit
 import UserNotifications
 
@@ -68,6 +69,7 @@ struct SDVideoRescueMain {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     private var window: NSWindow!
+    private var rootEffect: NSVisualEffectView!
     private var webView: WKWebView?
     private var backend: Process?
     private var logHandle: FileHandle?
@@ -179,16 +181,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.minSize = NSSize(width: 980, height: 680)
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.titlebarSeparatorStyle = .none
         window.center()
         window.setFrameAutosaveName("SDVideoRescueMainWindow")
-        window.contentView = makeLoadingView("복구 엔진을 시작하는 중…")
+
+        let background = NSVisualEffectView(
+            frame: NSRect(origin: .zero, size: window.contentLayoutRect.size)
+        )
+        background.material = .underWindowBackground
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.autoresizingMask = [.width, .height]
+        rootEffect = background
+        window.contentView = background
+
+        setWindowContent(makeLoadingView("복구 엔진을 시작하는 중…"))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func setWindowContent(_ view: NSView) {
+        rootEffect.subviews.forEach { $0.removeFromSuperview() }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        rootEffect.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: rootEffect.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: rootEffect.trailingAnchor),
+            view.topAnchor.constraint(equalTo: rootEffect.topAnchor),
+            view.bottomAnchor.constraint(equalTo: rootEffect.bottomAnchor),
+        ])
+    }
+
     private func makeLoadingView(_ message: String) -> NSView {
         let container = NSView()
-        container.autoresizingMask = [.width, .height]
+        container.wantsLayer = true
+
+        let card = NSVisualEffectView()
+        card.material = .popover
+        card.blendingMode = .withinWindow
+        card.state = .active
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 26
+        card.layer?.masksToBounds = true
+        card.layer?.borderWidth = 1
+        card.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.28).cgColor
+        card.translatesAutoresizingMaskIntoConstraints = false
+
         let spinner = NSProgressIndicator()
         spinner.style = .spinning
         spinner.controlSize = .large
@@ -196,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         spinner.startAnimation(nil)
 
         let title = NSTextField(labelWithString: "SD Video Rescue")
-        title.font = NSFont.systemFont(ofSize: 24, weight: .semibold)
+        title.font = NSFont.systemFont(ofSize: 26, weight: .semibold)
         title.alignment = .center
         let subtitle = NSTextField(labelWithString: message)
         subtitle.textColor = .secondaryLabelColor
@@ -207,10 +245,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         stack.alignment = .centerX
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
+
+        card.addSubview(stack)
+        container.addSubview(card)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            card.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            card.widthAnchor.constraint(greaterThanOrEqualToConstant: 380),
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 34),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -34),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 44),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -44),
         ])
         return container
     }
@@ -224,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         readyTimer = nil
         readyAttempts = 0
         currentWebViewCleanup()
-        window.contentView = makeLoadingView("복구 엔진을 시작하는 중…")
+        setWindowContent(makeLoadingView("복구 엔진을 시작하는 중…"))
 
         let paths = SDVideoRescueMain.bundlePaths()
         guard FileManager.default.isExecutableFile(atPath: paths.backend.path) else {
@@ -318,6 +363,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: "document.documentElement.classList.add('native-app');",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+        )
         configuration.userContentController.add(self, name: "sdvr")
 
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -325,8 +377,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
         view.autoresizingMask = [.width, .height]
+        view.setValue(false, forKey: "drawsBackground")
+        view.underPageBackgroundColor = .clear
+        view.scrollView.drawsBackground = false
         webView = view
-        window.contentView = view
+        setWindowContent(view)
         view.load(URLRequest(url: url))
     }
 

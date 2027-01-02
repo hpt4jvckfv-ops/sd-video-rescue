@@ -11,7 +11,12 @@
 <div class="app-shell">
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">◆</div>
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="5" width="17" height="14" rx="4"/>
+          <path d="M10 9.2v5.6l4.7-2.8z" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
       <div>
         <h1>SD Video Rescue</h1>
         <p>macOS 로컬 · 읽기 전용 카드 복구</p>
@@ -155,7 +160,12 @@
 
       <div id="gallery" class="gallery"></div>
       <div id="galleryEmpty" class="empty-state" hidden>
-        <div class="empty-icon">⌕</div>
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="10.5" cy="10.5" r="6.5"/>
+            <path d="M15.5 15.5L21 21"/>
+          </svg>
+        </div>
         <h3>표시할 항목이 없습니다</h3>
         <p>필터를 바꾸거나 중복 포함을 선택해 보세요.</p>
       </div>
@@ -178,7 +188,12 @@
 <dialog id="passwordDialog" class="modal">
   <form method="dialog" id="passwordForm">
     <div class="modal-head">
-      <div class="lock-icon">●</div>
+      <div class="lock-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/>
+          <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>
+        </svg>
+      </div>
       <div>
         <h2>관리자 암호</h2>
         <p id="passwordHelp">카드 원본을 읽기 위해 macOS 암호를 한 번 입력합니다. 암호는 저장하지 않습니다.</p>
@@ -207,7 +222,11 @@
 
 <dialog id="recoverDoneDialog" class="modal">
   <div class="modal-head">
-    <div class="ok-icon">✓</div>
+    <div class="ok-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12.5l4.5 4.5L19 7.5"/>
+      </svg>
+    </div>
     <div>
       <h2>복구 저장 완료</h2>
       <p id="recoverDoneText"></p>
