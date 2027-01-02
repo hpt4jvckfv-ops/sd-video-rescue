@@ -76,12 +76,12 @@ open "dist/SD Video Rescue.app"
 4. 단위 테스트와 가상 디스크·실제 ddrescue 통합 테스트 실행
 5. 테스트가 실패해도 앱과 로그를 아티팩트로 업로드한 뒤, 마지막 단계에서 전체 성공/실패 판정
 
-트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. `main` 브랜치에서 모든 빌드·테스트가 통과하면 `v0.2.0` GitHub Release에 `SD Video Rescue.zip`을 자동 첨부하거나 갱신합니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
+트리거는 모든 `push`, `pull_request`, 수동 실행(`workflow_dispatch`)입니다. `main` 브랜치에서 모든 빌드·테스트가 통과하면 `v0.2.0` GitHub Release에 앱 zip(`SD.Video.Rescue.zip`)을 자동 첨부하거나 갱신합니다. Actions 실행 페이지의 **Summary**에서 단계별 결과와 가상 디스크 SHA-256 복구율 표를 볼 수 있고, **Artifacts**에서 다음을 내려받을 수 있습니다.
 
 - `SD-Video-Rescue-macOS-arm64` → `SD Video Rescue.zip` (실행용 `.app`)
 - `test-and-smoke-results` → 테스트 로그, `virtual_disk_results.csv`, 스모크 로그
 
-배포용 파일은 [Releases](https://github.com/hpt4jvckfv-ops/sd-video-rescue/releases) 페이지에서 바로 내려받는 것이 가장 간단합니다. 아티팩트를 직접 내려받은 경우:
+배포용 파일은 [Releases](https://github.com/hpt4jvckfv-ops/sd-video-rescue/releases) 페이지에서 바로 내려받는 것이 가장 간단합니다. [SD.Video.Rescue.zip](https://github.com/hpt4jvckfv-ops/sd-video-rescue/releases/download/v0.2.0/SD.Video.Rescue.zip)을 두 번 풀어 `SD Video Rescue.app`을 응용 프로그램 폴더로 옮긴 뒤, 처음 실행 시 오른쪽 클릭 → 열기를 누르세요. 아티팩트를 직접 내려받은 경우:
 
 ```sh
 ditto -x -k "SD Video Rescue.zip" .
@@ -115,7 +115,7 @@ PYTHONPATH=src python3 -m sdvr serve
 
 ## 검증 상태
 
-이 저장소는 셸이 없는 FreeMilk iOS 환경에서 작성되었습니다. 따라서 작성 시점에는 **실제 Mac에서의 `.app` 빌드·실행과 가상 디스크 통합 테스트를 직접 실행하지 못했습니다.** 대신 GitHub Actions(`macos-latest`, Apple Silicon)에서 빌드·스모크·테스트·아티팩트 업로드가 자동 실행되도록 워크플로를 추가했습니다. 첫 push 후 Actions 결과가 실제 검증 기록입니다. 실행 전 상태는 [docs/STATUS.md](docs/STATUS.md), 테스트 카드 확인 순서는 [docs/TEST_CARD_CHECKLIST.md](docs/TEST_CARD_CHECKLIST.md)를 참고하세요.
+GitHub Actions(`macos-latest`, Apple Silicon)에서 `.app` 빌드·서명·번들 스모크 테스트, 단위 테스트 52개, 실제 `ddrescue` 통합 테스트, 가상 FAT32/exFAT 6개 시나리오(삭제·빠른 포맷·조각화 후 삭제, SHA-256 일치)가 모두 통과했습니다. 실행 파일은 [Releases](https://github.com/hpt4jvckfv-ops/sd-video-rescue/releases)에서 내려받을 수 있습니다. 실제 SD 리더기와 카드에서의 최종 확인 순서는 [docs/TEST_CARD_CHECKLIST.md](docs/TEST_CARD_CHECKLIST.md), 현재 한계는 [docs/STATUS.md](docs/STATUS.md)를 참고하세요.
 
 ## 구조
 
