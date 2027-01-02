@@ -152,7 +152,7 @@ class Mp4ReassemblyTests(unittest.TestCase):
         for index in range(len(offsets) - 2):
             payload_start = offsets[index] + 8
             payload_end = offsets[index] + track.sample_sizes[index] - 1
-            candidate = ((payload_start + cluster) // cluster) * cluster
+            candidate = ((payload_start + 2 * cluster - 1) // cluster) * cluster
             while candidate + cluster <= payload_end:
                 if offsets[index + 1] > candidate + cluster:
                     chosen = candidate

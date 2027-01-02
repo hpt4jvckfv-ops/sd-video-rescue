@@ -161,7 +161,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
             handle.flush()
             os.fsync(handle.fileno())
 
-    def _run_pipeline(self, raw_image: Path, scenario: str) -> tuple[dict, object]:
+    def _run_pipeline(self, raw_image: Path, scenario: str, fstype: str) -> tuple[dict, object]:
         manager = SessionManager(self.result_root)
         session_id = scenario
         planned = manager.plan("disk-test", session_id)
@@ -169,7 +169,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
             device_id="disk-test",
             source={
                 "device_id": "disk-test",
-                "media_name": f"Virtual {card.fstype}",
+                "media_name": f"Virtual {fstype}",
                 "capacity_bytes": raw_image.stat().st_size,
                 "bus_protocol": "test",
                 "internal": False,
@@ -243,7 +243,7 @@ class VirtualCardRecoveryTests(unittest.TestCase):
         try:
             if raw_image is None:
                 raw_image = card.snapshot_raw(self.tmp_root / f"{scenario}.img")
-            final_meta, catalog = self._run_pipeline(raw_image, scenario)
+            final_meta, catalog = self._run_pipeline(raw_image, scenario, card.fstype)
             items = catalog.list_items(include_duplicates=True, limit=100000)
             canonical = [item for item in items if not item.duplicate_of]
             raw_path = Path(final_meta.get("image_path", ""))

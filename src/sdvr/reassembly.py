@@ -14,6 +14,7 @@ from .mp4 import (
     parse_movie,
     reconstruct_movie_with_reference,
     sample_offsets_for_track,
+    validate_sample,
     validate_track,
 )
 from .recipes import RecipeReader
@@ -209,6 +210,39 @@ def _prefix_part_is_valid(
     return True
 
 
+def _probe_samples(
+    reader: Reader,
+    track,
+    sample_offsets: list[int],
+    start_sample: int,
+    max_samples: int,
+    max_bytes: int,
+) -> tuple[bool, int]:
+    """Validate a sample window reading only those samples, not the whole chunk."""
+    family = track.family
+    if family is None:
+        return False, 0
+    length_size = track.length_size if track.length_size in (1, 2, 4) else 4
+    total = len(sample_offsets)
+    start = max(0, start_sample)
+    end = min(total, start + max_samples)
+    checked = 0
+    consumed = 0
+    for index in range(start, end):
+        size = track.sample_sizes[index]
+        data = reader.read_at(sample_offsets[index], size)
+        if len(data) != size:
+            return False, checked
+        ok, _reason = validate_sample(data, family, length_size)
+        if not ok:
+            return False, checked
+        checked += 1
+        consumed += size
+        if consumed >= max_bytes:
+            break
+    return True, checked
+
+
 def _repair_trials(
     handle,
     segments: list[dict],
@@ -276,21 +310,19 @@ def _repair_trials(
             trial = _prefix_with_continuation(prefix, break_at, physical, remaining)
             trial_reader = SegmentReader(handle, trial)
             probe_start = max(0, bisect.bisect_right(sample_offsets, break_at) - 1)
-            first_sample = validate_track(
-                trial_reader,
-                track,
-                start_sample=probe_start,
-                max_samples=1,
+            first_ok, first_checked = _probe_samples(
+                trial_reader, track, sample_offsets, probe_start, 1, 2 * 1024 * 1024
             )
-            if first_sample.valid:
-                probe = validate_track(
+            if first_ok and first_checked > 0:
+                probe_ok, probe_checked = _probe_samples(
                     trial_reader,
                     track,
-                    start_sample=probe_start,
-                    max_samples=48,
-                    max_bytes=2 * 1024 * 1024,
+                    sample_offsets,
+                    probe_start,
+                    48,
+                    2 * 1024 * 1024,
                 )
-                if probe.valid and probe.checked_samples > 0:
+                if probe_ok and probe_checked > 0:
                     yield trial, break_at, probe_start
             physical += cluster_size
 

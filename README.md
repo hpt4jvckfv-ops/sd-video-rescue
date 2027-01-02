@@ -28,7 +28,7 @@ Apple Silicon Mac용 개인용 SD 카드 영상 복구 앱입니다. FAT32/exFAT
 - **이미징**: ddrescue, 재개용 맵, SHA-256, 나쁜 섹터 정직 표시, 실시간 진행률
 - **파일시스템**: FAT32/exFAT MBR·GPT 볼륨 탐지, 기존 파일, 삭제된 LFN/exFAT 이름·폴더·시간, FAT 체인/연속 클러스터 복구
 - **카빙**: MP4/MOV(64비트 박스 크기 포함), HEIC/AVIF, JPG, TIFF 기반 RAW, M4A, MP3, WAV, PDF, DOCX/XLSX/PPTX/ZIP
-- **영상 재조립**: `stco`/`co64`/`stsc`/`stsz` 샘플 테이블과 H.264/HEVC NAL 길이 검증, 클러스터 경계 후보 탐색, moov 누락 시 같은 카드의 정상 영상 참조
+- **영상 재조립**: `stco`/`co64`/`stsc`/`stsz` 샘플 테이블과 H.264/HEVC NAL 길이 검증, 클러스터 경계 후보 탐색, ffmpeg 디코딩으로 잘못된 페이로드 후보 배제, moov 누락 시 같은 카드의 정상 영상 참조
 - **프록시**: LRV/LRF 파일명 인식, 저해상도 카빙 프록시 추정
 - **분류**: ffmpeg 전체 디코딩으로 정상/일부 손상/손상 판정, 중복 SHA-256 정리
 - **로컬 AI**: macOS Vision 장면 라벨·특징 거리와 프레임 품질 지표로 화면 깨짐 의심 점수·장면 검색 태그 생성. 모델은 macOS에 내장된 것을 사용하며 네트워크 전송 없음
@@ -105,7 +105,7 @@ macOS 가상 디스크 통합 테스트(ffmpeg, hdiutil, newfs_msdos, newfs_exfa
 PYTHONPATH=src python3 -m unittest tests.integration.test_virtual_cards -v
 ```
 
-통합 테스트는 6개 시나리오(FAT32/exFAT × 삭제·빠른 포맷·조각화 후 삭제)에서 원본과 복구본의 SHA-256을 비교하고 `test-output/virtual_disk_results.csv`와 콘솔 표를 만듭니다. 테스트는 실패를 숨기지 않으며, 생성한 가상 디스크 외에는 포맷·삭제하지 않습니다.
+통합 테스트는 6개 시나리오(FAT32/exFAT × 삭제·빠른 포맷·조각화 후 삭제)에서 원본과 복구본의 SHA-256을 비교하고 `test-output/virtual_disk_results.csv`와 콘솔 표를 만듭니다. 테스트는 실패를 숨기지 않으며, 생성한 가상 디스크 외에는 포맷·삭제하지 않습니다. macOS의 `newfs_*` CLI가 `wipefs`로 데이터 영역까지 지우므로, 빠른 포맷 시나리오는 실제 포맷 메타데이터에 빠른 포맷이 보존하는 이전 파일 클러스터를 복원한 이미지로 검증합니다.
 
 개발 중 UI 실행:
 
