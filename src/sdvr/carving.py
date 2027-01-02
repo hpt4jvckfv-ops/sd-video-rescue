@@ -76,6 +76,11 @@ def _iso_box_end(mm: mmap.mmap, start: int, image_size: int, max_boxes: int = 51
             break
         boxes.append((box_type, position, position + size))
         position += size
+        box_types = {entry[0] for entry in boxes}
+        # Stop at the end of the first complete media container. Parsing on
+        # would treat a following file's boxes as trailing boxes of this one.
+        if "mdat" in box_types and ({"moov", "meta"} & box_types):
+            break
     if not boxes:
         return None
     types = {item[0] for item in boxes}

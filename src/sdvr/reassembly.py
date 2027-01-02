@@ -168,6 +168,10 @@ def _candidate_breaks(
         if value == 0:
             break
         value -= cluster_size
+    # Try the earliest cluster boundary first. A later boundary could leave a
+    # damaged NAL payload in the preserved prefix while still passing header
+    # checks, yielding a decodable but byte-wrong result.
+    values.sort()
     return values
 
 
